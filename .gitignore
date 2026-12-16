@@ -159,21 +159,35 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Claude Code project guidance (local only)
+# Local agent and tool state
 CLAUDE.md
-
-# Local Codex project context (intentionally untracked)
 /context/
 /codex.md
+/.cograph/
+/.mcp.json
 
-# Generated discovery, enrichment, outreach, and historical datasets
+# Local IDE, editor, and operating-system state
+/.idea/
+/.vscode/
+*.code-workspace
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Generated discovery, enrichment, outreach, and export datasets
 /CSV_FILES/
 /JSON_FILES/
 /XLSX_FILES/
+/OUTPUT_FILES/
 /exports/
 
-# All local registries, reports, scraped output, logs, and temporary state.
-/data/
+# Local registries, backups, recovery/canary evidence, and test output
+/data/local_registry/
+/data/phase_*/
+/data/reports/
+/data/shadow_test_*/
 *.db
 *.db-journal
 *.db-shm
@@ -186,11 +200,19 @@ CLAUDE.md
 *.sqlite3-journal
 *.sqlite3-shm
 *.sqlite3-wal
+
+# Runtime logs, reports, diagnostics, and temporary state
 /logs/
 /reports/
 /tmp/
+*.log
+*.dump
+*.trace
+*.prof
+core
+core.*
 
-# Local credentials, API keys, browser profiles, cookies, and sessions.
+# Local credentials and environment-specific secret files
 .env.*
 !.env.example
 !.env.template
@@ -201,18 +223,18 @@ service-account*.json
 *.key
 *.p12
 *.pfx
+
+# Browser profiles, cookies, sessions, caches, and local installer
 /browser-profile/
 /browser_profiles/
+/browser_home/
 /chrome-profile/
 /chrome_profiles/
 /sessions/
 /session-data/
 /cookies/
 cookies*.json
-
-# Local browser installer
 /google-chrome-stable_current_amd64.deb
 
+# Operator-local query input; shared tracked query sets remain commit-eligible
 /queries.txt
-
-/google_queries.txt/
