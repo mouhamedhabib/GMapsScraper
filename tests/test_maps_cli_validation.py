@@ -8,6 +8,9 @@ from maps import GMapsScraper, main
 from utils.threading_controller import FastSearchAlgo
 
 
+LEGACY_POLICY = "maps-dual-purpose-v3-business-relevance"
+
+
 class MapsCliValidationTests(TestCase):
     def parse(self, *arguments):
         app = GMapsScraper()
@@ -40,8 +43,33 @@ class MapsCliValidationTests(TestCase):
         self.assertFalse(app._args.allow_empty_known_companies)
         self.assertIsNone(app._args.diagnostic_stack_interval_seconds)
         self.assertIsNone(app._args.max_new_per_query)
+        self.assertFalse(app._args.visit_company_websites)
+        self.assertEqual(app._args.query_delay_seconds, 5.0)
+        self.assertEqual(app._args.max_runtime_minutes, 240.0)
+        self.assertEqual(app._args.max_consecutive_query_failures, 3)
         self.assertTrue(app._args.windowed_browser)
         self.assertEqual(app._effective_mode.value, "legacy")
+
+    def test_runtime_controls_validate_and_authoritative_is_single_worker(self):
+        self.assert_parse_error(
+            "--query-delay-seconds must be >= 0",
+            "--query-delay-seconds", "-1",
+        )
+        self.assert_parse_error(
+            "--max-runtime-minutes must be > 0",
+            "--max-runtime-minutes", "0",
+        )
+        self.assert_parse_error(
+            "--max-consecutive-query-failures must be >= 1",
+            "--max-consecutive-query-failures", "0",
+        )
+        self.assert_parse_error(
+            "authoritative modes require --threads 1",
+            "--threads", "2",
+            "--discovery-mode", "authoritative-canary",
+            "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
+        )
 
     def test_max_new_alias_and_optional_per_query_validation(self):
         alias = self.parse("--max-new", "12")
@@ -57,6 +85,7 @@ class MapsCliValidationTests(TestCase):
         authoritative = self.parse(
             "--discovery-mode", "authoritative-canary",
             "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
             "--max-new-per-query", "2",
         )
         self.assertEqual(authoritative._args.max_new_per_query, 2)
@@ -104,6 +133,7 @@ class MapsCliValidationTests(TestCase):
             "cannot be combined",
             "--company-registry-shadow", "--discovery-mode", "authoritative",
             "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
         )
         self.assert_parse_error(
             "require --registry-database",
@@ -112,6 +142,7 @@ class MapsCliValidationTests(TestCase):
         authoritative = self.parse(
             "--discovery-mode", "authoritative-canary",
             "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
         )
         self.assertTrue(authoritative._effective_mode.is_authoritative)
 
@@ -126,11 +157,13 @@ class MapsCliValidationTests(TestCase):
             "--registry-database", "/tmp/disposable.db",
             "--registry-run-id", "fresh",
             "--resume-run-id", "existing",
+            "--qualification-policy", LEGACY_POLICY,
         )
         resumed = self.parse(
             "--discovery-mode", "authoritative-canary",
             "--registry-database", "/tmp/disposable.db",
             "--resume-run-id", "existing",
+            "--qualification-policy", LEGACY_POLICY,
         )
         self.assertEqual(resumed._args.resume_run_id, "existing")
 
@@ -144,11 +177,13 @@ class MapsCliValidationTests(TestCase):
             "requires --discovery-mode authoritative",
             "--discovery-mode", "authoritative-canary",
             "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
             "--allow-production-registry",
         )
         app = self.parse(
             "--discovery-mode", "authoritative",
             "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
             "--allow-production-registry",
         )
         self.assertTrue(app._args.allow_production_registry)
@@ -157,6 +192,7 @@ class MapsCliValidationTests(TestCase):
         app = self.parse(
             "--discovery-mode", "authoritative-canary",
             "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
         )
         app._stats = {
             "run_observability": {"termination_reason": "INTERRUPTED"},
@@ -167,6 +203,7 @@ class MapsCliValidationTests(TestCase):
         app = self.parse(
             "--discovery-mode", "authoritative-canary",
             "--registry-database", "/tmp/disposable.db",
+            "--qualification-policy", LEGACY_POLICY,
         )
         app._stats = {
             "run_observability": {"termination_reason": "NORMAL_COMPLETION"},
@@ -260,6 +297,9 @@ class MapsCliValidationTests(TestCase):
         self.assertEqual(captured["workers"], 1)
         self.assertEqual(captured["result_range"], 15)
         self.assertIsNone(captured["suggested_ext"])
+        self.assertEqual(captured["query_delay_seconds"], 5.0)
+        self.assertEqual(captured["max_runtime_minutes"], 240.0)
+        self.assertEqual(captured["max_consecutive_query_failures"], 3)
 
     def test_explicit_suggested_extensions_are_forwarded_unchanged(self):
         captured = {}
@@ -277,12 +317,20 @@ class MapsCliValidationTests(TestCase):
             query_file = Path(directory) / "queries.txt"
             query_file.write_text("software Tunis\n", encoding="utf-8")
             app = self.parse(
-                "-q", str(query_file), "-se", "contact", "-se", "about",
+                "-q", str(query_file), "--visit-company-websites",
+                "-se", "contact", "-se", "about",
             )
             with patch("maps.FastSearchAlgo", FakeAlgo):
                 app.scrape_maps_data()
 
         self.assertEqual(captured["suggested_ext"], ["contact", "about"])
+        self.assertTrue(captured["visit_company_websites"])
+
+    def test_suggested_extensions_require_explicit_website_opt_in(self):
+        self.assert_parse_error(
+            "--suggested-ext requires --visit-company-websites",
+            "--suggested-ext", "contact",
+        )
 
     def test_valid_incremental_configuration_is_accepted(self):
         with TemporaryDirectory() as directory:

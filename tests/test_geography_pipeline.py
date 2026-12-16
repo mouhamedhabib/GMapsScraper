@@ -168,7 +168,7 @@ class LeadGeographyTests(TestCase):
         self.assertEqual(master[0]["city"], "Tunis")
         self.assertEqual(master[0]["location"], address)
 
-    def test_ambiguous_maps_address_keeps_location_and_uses_query_fallback(self):
+    def test_ambiguous_maps_address_keeps_location_without_query_fallback(self):
         address = "20 Example Street"
         _, master = self.build([{
             "title": "Fallback Co", "webpage": "https://fallback.test",
@@ -176,8 +176,8 @@ class LeadGeographyTests(TestCase):
             "address": address,
             "source_query": "software development company Tunis Tunisia",
         }])
-        self.assertEqual(master[0]["country"], "Tunisia")
-        self.assertEqual(master[0]["city"], "Tunis")
+        self.assertEqual(master[0]["country"], "")
+        self.assertEqual(master[0]["city"], "")
         self.assertEqual(master[0]["location"], address)
 
     def test_country_conflict_routes_deduplicated_company_to_review(self):

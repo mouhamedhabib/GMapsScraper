@@ -276,6 +276,7 @@ class DurablePerQueryBudgetTests(TestCase):
             registry_database=self.database,
             registry_run_id="coordinator",
             authoritative_export_directory=self.exports,
+            qualification_policy_version="maps-dual-purpose-v3-business-relevance",
             verbose=False,
         )
         with patch("utils.threading_controller.GoogleMaps", OfflineWorker):

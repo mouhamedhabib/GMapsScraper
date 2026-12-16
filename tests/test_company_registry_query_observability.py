@@ -358,6 +358,11 @@ class QueryObservabilityTests(TestCase):
         self.assertIsNone(query["new_companies_committed"])
         self.assertIsNone(query["known_records"])
         self.assertIsNone(query["review_only_records"])
+        self.assertIsNone(query["confirmed_geographic_matches"])
+        self.assertTrue(all(
+            value is None
+            for value in query["geography_validation_counts"].values()
+        ))
         self.assertEqual(report["totals"]["results_discovered"], None)
         self.assertEqual(
             report["counter_availability"]["per_query_decision_classifications"],

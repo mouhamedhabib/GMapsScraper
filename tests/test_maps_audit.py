@@ -11,17 +11,16 @@ from utils.geography import resolve_maps_geography
 
 class MapsQualityAuditTests(TestCase):
     def test_maps_geography_normalizer_recognizes_malta(self):
-        self.assertEqual(
-            resolve_maps_geography("San Ġwann SGN 3000, Malta", "software company Malta"),
-            {
-                "country": "Malta", "city": "San Ġwann",
-                "location": "San Ġwann SGN 3000, Malta",
-            },
+        observed = resolve_maps_geography(
+            "San Ġwann SGN 3000, Malta", "software company Malta",
         )
-        self.assertEqual(
-            resolve_maps_geography("", "software company Malta")["country"],
-            "Malta",
-        )
+        self.assertEqual(observed["country"], "Malta")
+        self.assertEqual(observed["city"], "San Ġwann")
+        self.assertEqual(observed["location"], "San Ġwann SGN 3000, Malta")
+        self.assertEqual(observed["geography_validation"], "MATCH")
+        missing = resolve_maps_geography("", "software company Malta")
+        self.assertEqual(missing["country"], "")
+        self.assertEqual(missing["geography_validation"], "UNKNOWN")
 
     def test_target_possible_and_noise_classification(self):
         cases = (

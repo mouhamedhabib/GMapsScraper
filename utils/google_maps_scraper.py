@@ -188,6 +188,7 @@ class GoogleMaps:
                  known_companies_dir="./CSV_FILES",
                  allow_empty_known_companies=False,
                  authoritative_session=None,
+                 visit_company_websites: bool = False,
                  ) -> None:
         """
         Initialize the GoogleMaps scraper instance.
@@ -205,6 +206,10 @@ class GoogleMaps:
 
         if suggested_ext is None:
             suggested_ext = []
+        if suggested_ext and not visit_company_websites:
+            raise ValueError(
+                "suggested_ext requires explicit website enrichment enablement"
+            )
 
         self._unavailable_text = unavailable_text
         self._headless = headless
@@ -212,6 +217,7 @@ class GoogleMaps:
         self._wait = None
         self._main_handler = None
         self._suggested_ext = suggested_ext
+        self._visit_company_websites = bool(visit_company_websites)
         self._output_path = output_path
         self._verbose = verbose
         self._results_range = result_range
@@ -223,6 +229,7 @@ class GoogleMaps:
         self._authoritative_session = authoritative_session
         self._authoritative = authoritative_session is not None
         self._current_query_index = None
+        self._current_query_spec = None
         self._known_companies = known_companies
         if incremental and not self._authoritative and self._known_companies is None:
             self._known_companies = KnownCompanies.from_directory(
@@ -272,14 +279,16 @@ class GoogleMaps:
 
         self._query_states = []
 
-        self._web_pattern_scraper = PatternScrapper(
-            wait_time=self._wait_time,
-            verbose=self._verbose,
-            timing_callback=(
-                self._authoritative_session.record_runtime_diagnostic
-                if self._authoritative_session is not None else None
-            ),
-        )
+        self._web_pattern_scraper = None
+        if self._visit_company_websites:
+            self._web_pattern_scraper = PatternScrapper(
+                wait_time=self._wait_time,
+                verbose=self._verbose,
+                timing_callback=(
+                    self._authoritative_session.record_runtime_diagnostic
+                    if self._authoritative_session is not None else None
+                ),
+            )
         if self.__output_format.lower() == "json":
             self._file_creator = JSONCreator(file_lock=print_lock, output_path=output_path)
         elif self.__output_format.lower() == "excel":
@@ -413,16 +422,24 @@ class GoogleMaps:
                 pass
 
     def resource_metrics(self):
+        website_tabs_opened = (
+            self._web_pattern_scraper.temporary_tabs_opened
+            if self._web_pattern_scraper is not None else 0
+        )
+        website_tabs_closed = (
+            self._web_pattern_scraper.temporary_tabs_closed
+            if self._web_pattern_scraper is not None else 0
+        )
         return {
             "browser_instances_created": self._browser_instances_created,
             "browser_instances_recreated": self._browser_instances_recreated,
             "temporary_tabs_opened": (
                 self._maps_tabs_opened
-                + self._web_pattern_scraper.temporary_tabs_opened
+                + website_tabs_opened
             ),
             "temporary_tabs_closed": (
                 self._maps_tabs_closed
-                + self._web_pattern_scraper.temporary_tabs_closed
+                + website_tabs_closed
             ),
             **self._collection_counters,
         }
@@ -1149,10 +1166,14 @@ class GoogleMaps:
         # get address
         self.__pprint_override(query=query, status="Getting Address", results_indices=results_indices)
         card_address = self.get_address(driver)
-        # An address is stronger evidence than the discovery query. The query
-        # is only used to fill gaps, which avoids replacing Maps evidence with
-        # a broad or ambiguous prospecting phrase.
-        geography = resolve_maps_geography(card_address, query)
+        # Query intent and observed Maps evidence are deliberately separate.
+        # The query may be compared with evidence, but can never fill observed
+        # city/country fields.
+        geography = resolve_maps_geography(
+            card_address,
+            query,
+            query_spec=self._current_query_spec,
+        )
 
         # get working hours
         self.__pprint_override(query=query, status="Getting Working hours", results_indices=results_indices)
@@ -1162,10 +1183,19 @@ class GoogleMaps:
         self.__pprint_override(query=query, status="Getting Menu Links", results_indices=results_indices)
         card_menu_link = self.get_menu_link(driver)
 
-        # get website data
-        self.__pprint_override(query=query, status="Getting WebLink Data", results_indices=results_indices)
-        website_data = self._web_pattern_scraper.find_patterns(driver, card_website_link, self._suggested_ext,
-                                                               self._unavailable_text)
+        website_data = {"website_enrichment_status": "NOT_ATTEMPTED"}
+        if self._visit_company_websites:
+            # Explicit opt-in only. PatternScrapper bounds navigation to the
+            # Maps-provided homepage and normalized configured subpaths.
+            self.__pprint_override(
+                query=query, status="Getting WebLink Data",
+                results_indices=results_indices,
+            )
+            website_data = self._web_pattern_scraper.find_patterns(
+                driver, card_website_link, self._suggested_ext,
+                self._unavailable_text,
+            )
+            website_data["website_enrichment_status"] = "ATTEMPTED"
 
         # get card images
         self.__pprint_override(query=query, status="Getting Images links", results_indices=results_indices)

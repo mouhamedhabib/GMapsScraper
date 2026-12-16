@@ -104,6 +104,7 @@ class MapsQuerySpecTests(TestCase):
 class QueryDispatchTests(TestCase):
     def test_only_exact_search_text_is_passed_to_maps_worker(self):
         received = []
+        received_specs = []
 
         class Worker:
             def __init__(self, **kwargs):
@@ -111,6 +112,7 @@ class QueryDispatchTests(TestCase):
 
             def start_scrapper(self, query):
                 received.append(query)
+                received_specs.append(self._current_query_spec.canonical_text)
                 return "COMPLETED"
 
             def quit_driver(self):
@@ -129,6 +131,10 @@ class QueryDispatchTests(TestCase):
             ])
 
         self.assertEqual(received, ["software firms  in  Tokyo"])
+        self.assertEqual(
+            received_specs,
+            ["software firms  in  Tokyo\tTokyo\tJapan"],
+        )
         self.assertEqual(
             coordinator._query_list[0].canonical_text,
             "software firms  in  Tokyo\tTokyo\tJapan",

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from company_registry.discovery_adapter import RegistryUnavailableError
 from company_registry.shadow import ShadowObserver, create_consistent_shadow_snapshot
 from company_registry.schema import MIGRATION_1, MIGRATION_2
 from maps import run_maps_discovery
@@ -18,6 +19,9 @@ class FakeWorker:
     commit_count = 0
     release_count = 0
     stop_after = None
+    reserve_count = 0
+    critical_query = None
+    held_reservations = []
 
     def __init__(self, **kwargs):
         self.budget = kwargs["acceptance_budget"]
@@ -36,6 +40,12 @@ class FakeWorker:
             reservation = self.budget.try_reserve()
             if reservation is not None:
                 reservation.release()
+        for _ in range(self.reserve_count):
+            reservation = self.budget.try_reserve()
+            if reservation is not None:
+                self.held_reservations.append(reservation)
+        if query == self.critical_query:
+            raise RegistryUnavailableError("registry unavailable after commit")
         state = self.states.get(query, "COMPLETED")
         if state in {"COMPLETED", "NO_RESULTS"}:
             self.completed += 1
@@ -66,6 +76,9 @@ class MapsRunObservabilityTests(TestCase):
         FakeWorker.commit_count = 0
         FakeWorker.release_count = 0
         FakeWorker.stop_after = None
+        FakeWorker.reserve_count = 0
+        FakeWorker.critical_query = None
+        FakeWorker.held_reservations = []
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -95,6 +108,10 @@ class MapsRunObservabilityTests(TestCase):
         self.assertEqual(telemetry["query_indexes_scheduled"], [0, 1, 2])
         self.assertEqual(telemetry["query_indexes_completed"], [0, 1, 2])
         self.assertEqual(telemetry["termination_reason"], "NORMAL_COMPLETION")
+        self.assertFalse(telemetry["target_reached"])
+        self.assertEqual(telemetry["failed_query_count"], 0)
+        self.assertEqual(telemetry["failed_query_indexes"], [])
+        self.assertFalse(telemetry["completed_with_warnings"])
         self.assertEqual(telemetry["global_acceptance_budget"], {
             "limit": 5, "reserved": 0, "committed": 0, "remaining": 5,
         })
@@ -107,6 +124,10 @@ class MapsRunObservabilityTests(TestCase):
         self.assertEqual(
             limited["run_observability"]["termination_reason"],
             "GLOBAL_LIMIT_REACHED",
+        )
+        self.assertTrue(limited["run_observability"]["target_reached"])
+        self.assertFalse(
+            limited["run_observability"]["completed_with_warnings"]
         )
         self.assertEqual(
             limited["run_observability"]["global_acceptance_budget"]["remaining"], 0,
@@ -122,6 +143,61 @@ class MapsRunObservabilityTests(TestCase):
         self.assertEqual(released["run_observability"]["global_acceptance_budget"], {
             "limit": 5, "reserved": 0, "committed": 0, "remaining": 5,
         })
+
+    def test_recoverable_failure_then_target_is_completion_with_warnings(self):
+        FakeWorker.commit_count = 5
+        FakeWorker.states = {"known one": "FAILED"}
+
+        telemetry = self.run_coordinator()["run_observability"]
+
+        self.assertEqual(telemetry["termination_reason"], "GLOBAL_LIMIT_REACHED")
+        self.assertTrue(telemetry["target_reached"])
+        self.assertEqual(telemetry["failed_query_count"], 1)
+        self.assertEqual(telemetry["failed_query_indexes"], [0])
+        self.assertTrue(telemetry["completed_with_warnings"])
+
+    def test_recoverable_failure_without_target_is_normal_with_warnings(self):
+        FakeWorker.states = {"known two": "SEARCH_TIMEOUT"}
+
+        telemetry = self.run_coordinator()["run_observability"]
+
+        self.assertEqual(telemetry["termination_reason"], "NORMAL_COMPLETION")
+        self.assertFalse(telemetry["target_reached"])
+        self.assertEqual(telemetry["failed_query_indexes"], [1])
+        self.assertTrue(telemetry["completed_with_warnings"])
+
+    def test_reserved_capacity_does_not_reach_committed_target(self):
+        FakeWorker.reserve_count = 1
+
+        telemetry = self.run_coordinator(queries=["known one"], limit=1)[
+            "run_observability"
+        ]
+
+        self.assertEqual(telemetry["termination_reason"], "NORMAL_COMPLETION")
+        self.assertFalse(telemetry["target_reached"])
+        self.assertEqual(telemetry["global_acceptance_budget"], {
+            "limit": 1, "reserved": 1, "committed": 0, "remaining": 0,
+        })
+
+    def test_critical_error_after_target_is_still_fatal(self):
+        FakeWorker.commit_count = 1
+        FakeWorker.critical_query = "known one"
+        coordinator = FastSearchAlgo(
+            incremental=True, result_range=1, workers=1,
+            known_companies_dir=str(self.root / "empty-history"),
+            allow_empty_known_companies=True,
+            verbose=False,
+        )
+
+        with patch("utils.threading_controller.GoogleMaps", FakeWorker), self.assertRaises(
+            RegistryUnavailableError
+        ):
+            coordinator.fast_search_algorithm(["known one"])
+
+        telemetry = coordinator.run_observability()
+        self.assertEqual(telemetry["termination_reason"], "ERROR")
+        self.assertTrue(telemetry["target_reached"])
+        self.assertFalse(telemetry["completed_with_warnings"])
 
     def test_stop_event_records_partial_interrupted_run(self):
         FakeWorker.stop_after = "known one"
@@ -151,7 +227,7 @@ class MapsRunObservabilityTests(TestCase):
             "VERIFICATION_ABORTED": "VERIFICATION_ABORT",
             "CONSENT_ABORTED": "CONSENT_ABORT",
             "NETWORK_INTERRUPTED": "NETWORK_FAILURE",
-            "FAILED": "ERROR",
+            "FAILED": "NORMAL_COMPLETION",
         }
         for state, expected in cases.items():
             with self.subTest(state=state):

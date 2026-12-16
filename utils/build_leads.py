@@ -303,7 +303,7 @@ def row_geographies(row, source, row_index):
     candidates = []
 
     def add_candidate(country, city, location, priority):
-        country = normalize_country(country)
+        country = normalize_country(country) or clean_value(country)
         city = clean_value(city)
         location = clean_value(location) or format_location(city, country)
         if country or city or location:
@@ -316,7 +316,8 @@ def row_geographies(row, source, row_index):
             })
 
     # Maps address evidence is preferred because it describes the actual
-    # result. Explicit Maps columns follow, then query-derived fallback data.
+    # result. Explicit Maps columns follow; query intent is never a Maps
+    # observation fallback.
     if source == "google_maps":
         address_geo = extract_address_geography(row.get("address"))
         add_candidate(**address_geo, priority=0)
@@ -332,9 +333,12 @@ def row_geographies(row, source, row_index):
             row.get("country"), row.get("city"), row.get("location"), 2,
         )
 
-    for query in str(row.get("_source_queries") or "").split(";"):
-        query_geo = extract_query_geography(query)
-        add_candidate(**query_geo, priority=3)
+    # A Maps query is discovery intent, never observed company geography.
+    # Search-only legacy rows retain their historical query fallback behavior.
+    if source != "google_maps":
+        for query in str(row.get("_source_queries") or "").split(";"):
+            query_geo = extract_query_geography(query)
+            add_candidate(**query_geo, priority=3)
     return candidates
 
 

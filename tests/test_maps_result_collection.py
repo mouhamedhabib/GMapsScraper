@@ -157,7 +157,6 @@ class MapsResultCollectionTests(TestCase):
         scraper.get_menu_link = lambda driver: ""
         scraper.get_related_images_list = lambda driver: ""
         scraper.get_about_description = lambda driver: {}
-        scraper._web_pattern_scraper.find_patterns = lambda *args: {}
         scraper.reset_driver_for_next_run = lambda result, driver: None
         scraper._file_creator.create = Mock()
 
@@ -172,15 +171,16 @@ class MapsResultCollectionTests(TestCase):
         self.assertEqual(counters["companies_persisted"], 1)
         scraper._file_creator.create.assert_called_once()
 
-    def test_default_maps_website_configuration_persists_mailto_email(self):
+    def test_explicit_website_configuration_persists_mailto_email(self):
         with patch("utils.threading_controller.ThreadPoolExecutor"):
-            coordinator = FastSearchAlgo()
+            coordinator = FastSearchAlgo(visit_company_websites=True)
 
         persisted = []
         scraper = GoogleMaps(
             suggested_ext=coordinator._suggested_ext,
             verbose=False,
             record_sink=persisted.append,
+            visit_company_websites=True,
         )
         driver = Mock(current_window_handle="main")
         scraper.validate_result_link = lambda result, driver: (

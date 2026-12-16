@@ -420,7 +420,9 @@ class ShadowObserver:
                 "query_file_path", "queries_loaded", "queries_scheduled",
                 "queries_completed", "query_indexes_scheduled",
                 "query_indexes_completed", "termination_reason",
-                "global_acceptance_budget",
+                "global_acceptance_budget", "target_reached",
+                "failed_query_count", "failed_query_indexes",
+                "completed_with_warnings",
             }
             sanitized = {
                 key: metadata[key] for key in allowed if key in metadata

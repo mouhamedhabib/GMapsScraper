@@ -55,7 +55,6 @@ def configure_scraper(registry, budget, writer, *, observer=None, index=1):
     scraper.get_menu_link = lambda driver: ""
     scraper.get_related_images_list = lambda driver: ""
     scraper.get_about_description = lambda driver: {}
-    scraper._web_pattern_scraper.find_patterns = lambda *args: {}
     scraper.reset_driver_for_next_run = lambda result, driver: None
     scraper._file_creator.create = writer
     return scraper, state

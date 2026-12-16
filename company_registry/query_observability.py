@@ -12,7 +12,11 @@ from tempfile import NamedTemporaryFile
 
 from company_registry.normalization import canonical_json
 from company_registry.storage import open_registry, open_registry_readonly
-from utils.geography import extract_query_geography
+from utils.geography import (
+    GEOGRAPHY_VALIDATION_STATUSES,
+    QuerySpecificationError,
+    parse_maps_query_spec,
+)
 
 
 REPORT_FORMAT = "company-registry-query-observability-v1"
@@ -280,6 +284,47 @@ def _query_rows(connection, run_id: str, schema_version: int, queries: list[str]
     return [], "unavailable"
 
 
+def _query_geography_validations(connection, run_id: str, schema_version: int):
+    """Return persisted Phase 2 statuses without fabricating historical data."""
+    if schema_version < 8:
+        return {}
+    grouped = {}
+    rows = connection.execute(
+        """SELECT link.query_index, observation.raw_payload_json
+             FROM discovery_run_query_decisions link
+             JOIN discovery_run_decisions decision
+               ON decision.decision_id=link.decision_id
+             JOIN discovery_observations observation
+               ON observation.observation_id=decision.observation_id
+            WHERE link.run_id=?
+            ORDER BY link.query_index, decision.decision_id""",
+        (run_id,),
+    ).fetchall()
+    valid = set(GEOGRAPHY_VALIDATION_STATUSES)
+    for row in rows:
+        try:
+            payload = json.loads(row["raw_payload_json"])
+        except (TypeError, ValueError, json.JSONDecodeError):
+            payload = {}
+        status = str(
+            payload.get("geography_validation", "")
+            if isinstance(payload, dict) else ""
+        ).upper()
+        grouped.setdefault(row["query_index"], []).append(
+            status if status in valid else None
+        )
+    return grouped
+
+
+def _query_spec_for_report(text: str):
+    try:
+        return parse_maps_query_spec(text)
+    except QuerySpecificationError:
+        # Historical ledgers may contain text predating the Phase 1 grammar.
+        # They remain readable but cannot acquire invented target geography.
+        return None
+
+
 def build_query_observability_report(
     database: str | Path,
     run_id: str,
@@ -299,6 +344,9 @@ def build_query_observability_report(
             raise LookupError(f"Unknown discovery run: {run_id}")
         query_rows, identity_source = _query_rows(
             connection, run_id, schema_version, queries,
+        )
+        geography_validations = _query_geography_validations(
+            connection, run_id, schema_version,
         )
         by_index = _linked_decision_counts(connection, run_id, schema_version)
         global_counts = _global_decision_counts(connection, run_id)
@@ -338,6 +386,7 @@ def build_query_observability_report(
         "review_only_records": 0,
         "rejected_records": 0,
         "updated_records": 0,
+        "confirmed_geographic_matches": 0,
     }
     totals_available = {key: False for key in totals}
     durable_query_ledger = identity_source == "durable_query_ledger"
@@ -356,6 +405,7 @@ def build_query_observability_report(
     decision_counts_available = linked_decisions_complete
     result_availability = []
     status_availability = []
+    geography_availability = []
     for item in query_rows:
         index = item["query_index"]
         text = item["query_text"]
@@ -410,13 +460,45 @@ def build_query_observability_report(
         status_counter_availability = (
             AVAILABLE if status_measured else unavailable_state
         )
-        geo = extract_query_geography(text)
+        spec = _query_spec_for_report(text)
+        validation_values = geography_validations.get(index, [])
+        validation_counts = {
+            status: sum(value == status for value in validation_values)
+            for status in GEOGRAPHY_VALIDATION_STATUSES
+        }
+        missing_geography_metadata = sum(
+            value is None for value in validation_values
+        )
+        if not instrumentation_complete:
+            geography_state = UNAVAILABLE_HISTORICAL
+        elif validation_values and missing_geography_metadata:
+            geography_state = "mixed"
+        elif validation_values or attempted:
+            geography_state = AVAILABLE
+        else:
+            geography_state = NOT_MEASURED
+        geography_availability.append(geography_state)
+        confirmed_matches = (
+            validation_counts["MATCH"]
+            if geography_state == AVAILABLE else None
+        )
+        if geography_state in {UNAVAILABLE_HISTORICAL, NOT_MEASURED}:
+            displayed_validation_counts = {
+                status: None for status in GEOGRAPHY_VALIDATION_STATUSES
+            }
+        else:
+            displayed_validation_counts = validation_counts
         query_report = {
             "query_index": index,
             "query_text": text,
-            "target_country": geo["country"] or None,
-            "target_city": geo["city"] or None,
-            "target_location": geo["location"] or None,
+            "target_country": spec.target_country or None if spec else None,
+            "target_city": spec.target_city or None if spec else None,
+            "target_location": spec.target_location or None if spec else None,
+            "target_geography_source": spec.geography_source if spec else "UNDECLARED",
+            "geography_validation_counts": displayed_validation_counts,
+            "geography_metadata_missing": missing_geography_metadata,
+            "geography_validation_availability": geography_state,
+            "confirmed_geographic_matches": confirmed_matches,
             "results_discovered": results.get("discovered", 0) if results_measured else None,
             "detail_pages_inspected": results.get("inspected", 0) if results_measured else None,
             "new_companies_committed": committed_new,
@@ -439,6 +521,7 @@ def build_query_observability_report(
                 "review_only_records": decision_counter_availability,
                 "rejected_records": result_counter_availability,
                 "updated_records": decision_counter_availability,
+                "confirmed_geographic_matches": geography_state,
                 "status": status_counter_availability,
                 "attempt_count": status_counter_availability,
             },
@@ -468,6 +551,20 @@ def build_query_observability_report(
         if not available:
             totals[key] = None
 
+    geography_totals = {}
+    for status in GEOGRAPHY_VALIDATION_STATUSES:
+        values = [
+            item["geography_validation_counts"][status]
+            for item in report_queries
+        ]
+        geography_totals[status] = (
+            sum(value for value in values if value is not None)
+            if any(value is not None for value in values) else None
+        )
+    geography_metadata_missing_total = sum(
+        item["geography_metadata_missing"] for item in report_queries
+    )
+
     historical_limitations = []
     if not durable_query_ledger:
         historical_limitations.append(
@@ -484,6 +581,10 @@ def build_query_observability_report(
     if UNAVAILABLE_HISTORICAL in result_availability:
         historical_limitations.append(
             "Historical queries lack recorded v8 attempts, so result counters are unavailable rather than zero."
+        )
+    if UNAVAILABLE_HISTORICAL in geography_availability or "mixed" in geography_availability:
+        historical_limitations.append(
+            "Some observations predate Phase 2 geography metadata; missing statuses remain unavailable rather than inferred."
         )
 
     global_limit = run["new_company_limit"]
@@ -503,6 +604,9 @@ def build_query_observability_report(
             ),
             "per_query_result_counters": _availability_summary(result_availability),
             "per_query_status": _availability_summary(status_availability),
+            "per_query_geography_validation": _availability_summary(
+                geography_availability
+            ),
         },
         "historical_data_limitations": historical_limitations,
         "semantics": {
@@ -511,6 +615,7 @@ def build_query_observability_report(
             "detail_pages_inspected": "unique results whose detail inspection started",
             "duplicate_records": "unique results resolved as same-run duplicates",
             "decision_counts": "unique authoritative run decisions; retries do not add decisions",
+            "confirmed_geographic_matches": "observations whose persisted geography_validation is exactly MATCH",
             "report_generation": "read-only SQLite projection",
         },
         "global_authoritative_totals": {
@@ -528,6 +633,10 @@ def build_query_observability_report(
         },
         "queries": report_queries,
         "totals": totals,
+        "geography_validation_totals": {
+            **geography_totals,
+            "metadata_missing": geography_metadata_missing_total,
+        },
     }
     json_payload = (canonical_json(report) + "\n").encode("utf-8")
     lines = [
@@ -541,7 +650,7 @@ def build_query_observability_report(
             or ["- None"]
         ),
         "",
-        "IDX | STATUS | LOCATION | FOUND | INSPECTED | NEW | KNOWN | DUP | REVIEW | REJECT | REMAINING | QUERY",
+        "IDX | STATUS | LOCATION | GEO MATCH | FOUND | INSPECTED | NEW | KNOWN | DUP | REVIEW | REJECT | REMAINING | QUERY",
     ]
     def counter_display(item: dict, field: str) -> str:
         value = item[field]
@@ -556,6 +665,7 @@ def build_query_observability_report(
             " | ".join([
                 str(item["query_index"]), counter_display(item, "status"),
                 optional_display(item["target_location"]),
+                counter_display(item, "confirmed_geographic_matches"),
                 counter_display(item, "results_discovered"),
                 counter_display(item, "detail_pages_inspected"),
                 counter_display(item, "new_companies_committed"),

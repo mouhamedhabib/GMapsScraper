@@ -180,6 +180,7 @@ class AuthoritativeMapsIntegrationTests(TestCase):
             registry_database=self.database,
             registry_run_id="coordinator-run",
             authoritative_export_directory=self.exports,
+            qualification_policy_version="maps-dual-purpose-v3-business-relevance",
             verbose=False,
         )
         with patch("utils.threading_controller.GoogleMaps", OfflineWorker):
@@ -193,6 +194,106 @@ class AuthoritativeMapsIntegrationTests(TestCase):
         self.assertEqual(result["authoritative_export"]["rows"], 5)
         self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 5)
         self.assertFalse((self.root / "legacy-output-must-not-be-written").exists())
+
+    def test_target_reached_after_recoverable_query_failure_stays_partial(self):
+        class WarningWorker:
+            def __init__(worker, **kwargs):
+                worker.session = kwargs["authoritative_session"]
+                worker.budget = kwargs["acceptance_budget"]
+                worker.query_index = 0
+
+            def start_scrapper(worker, query):
+                worker.session.resolve(
+                    self.observation(), worker.budget,
+                    query_index=worker.query_index,
+                )
+                worker.query_index += 1
+                return "FAILED"
+
+            def quit_driver(worker):
+                pass
+
+            def resource_metrics(worker):
+                return {}
+
+            def query_states(worker):
+                return []
+
+        coordinator = FastSearchAlgo(
+            workers=1,
+            result_range=1,
+            discovery_mode="authoritative-canary",
+            registry_database=self.database,
+            registry_run_id="target-with-warning",
+            authoritative_export_directory=self.exports,
+            qualification_policy_version=(
+                "maps-dual-purpose-v3-business-relevance"
+            ),
+            verbose=False,
+        )
+        with patch("utils.threading_controller.GoogleMaps", WarningWorker):
+            result = coordinator.fast_search_algorithm(["software Tunis"])
+
+        telemetry = result["run_observability"]
+        self.assertEqual(telemetry["termination_reason"], "GLOBAL_LIMIT_REACHED")
+        self.assertTrue(telemetry["target_reached"])
+        self.assertEqual(telemetry["failed_query_indexes"], [0])
+        self.assertTrue(telemetry["completed_with_warnings"])
+        self.assertEqual(self.scalar(
+            "SELECT status FROM discovery_runs WHERE run_id=?",
+            ("target-with-warning",),
+        ), "PARTIAL")
+        self.assertEqual(result["authoritative_export"]["rows"], 1)
+
+    def test_resume_with_zero_remaining_capacity_skips_worker(self):
+        queries = ["software Tunis"]
+        policy = "maps-dual-purpose-v3-business-relevance"
+        session = AuthoritativeMapsSession(
+            self.database,
+            self.exports,
+            run_id="resume-full",
+            new_company_limit=1,
+            qualification_policy_version=policy,
+            query_delay_seconds=0,
+            max_runtime_minutes=1,
+            max_consecutive_query_failures=3,
+        )
+        session.configure_queries(queries)
+        session.start_query(0)
+        session.resolve(
+            self.observation(), RunAcceptanceBudget(1), query_index=0,
+        )
+        session.finish_query(0, "FAILED")
+        session.fail("INTERRUPTED")
+
+        coordinator = FastSearchAlgo(
+            workers=1,
+            result_range=1,
+            discovery_mode="authoritative-canary",
+            registry_database=self.database,
+            resume_run_id="resume-full",
+            authoritative_export_directory=self.exports,
+            qualification_policy_version=policy,
+            query_delay_seconds=0,
+            max_runtime_minutes=1,
+            max_consecutive_query_failures=3,
+            verbose=False,
+        )
+        worker = Mock(side_effect=AssertionError("worker must not be created"))
+        with patch("utils.threading_controller.GoogleMaps", worker):
+            result = coordinator.fast_search_algorithm(queries)
+
+        telemetry = result["run_observability"]
+        self.assertEqual(telemetry["termination_reason"], "GLOBAL_LIMIT_REACHED")
+        self.assertTrue(telemetry["target_reached"])
+        self.assertEqual(telemetry["queries_scheduled"], 0)
+        self.assertEqual(telemetry["failed_query_indexes"], [0])
+        self.assertTrue(telemetry["completed_with_warnings"])
+        worker.assert_not_called()
+        self.assertEqual(self.scalar(
+            "SELECT status FROM discovery_runs WHERE run_id=?",
+            ("resume-full",),
+        ), "PARTIAL")
 
     def test_failed_commit_releases_reservation_and_never_becomes_review(self):
         session = self.session()
@@ -248,7 +349,6 @@ class AuthoritativeMapsIntegrationTests(TestCase):
         scraper.get_menu_link = lambda driver: ""
         scraper.get_related_images_list = lambda driver: ""
         scraper.get_about_description = lambda driver: {}
-        scraper._web_pattern_scraper.find_patterns = lambda *args: {}
         scraper.reset_driver_for_next_run = lambda result, driver: None
         scraper._file_creator.create = Mock()
 

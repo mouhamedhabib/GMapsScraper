@@ -15,7 +15,23 @@ import sys
 from typing import Callable, Sequence
 
 from company_registry.exports import verify_run_exports
+from company_registry.export_recovery import (
+    ExportRecoveryError,
+    recover_terminal_run_exports,
+)
 from company_registry.schema import SCHEMA_VERSION
+from company_registry.qualification import BATCH03_QUALIFICATION_POLICY
+from company_registry.partial_inspection import (
+    format_terminal_run_inspection,
+    inspect_terminal_run,
+    inspection_json,
+)
+from company_registry.maps_authoritative import (
+    DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
+    DEFAULT_MAX_RUNTIME_MINUTES,
+    DEFAULT_QUERY_DELAY_SECONDS,
+    normalize_suggested_extensions,
+)
 from company_registry.shadow import DEFAULT_SHADOW_DATABASE
 from company_registry.storage import DEFAULT_DATABASE
 from utils.display_environment import validate_wslg_display
@@ -30,6 +46,10 @@ DEFAULT_BROWSER_HOME = PROJECT_ROOT / "data/local_registry/browser_home"
 
 class LocalReleaseError(RuntimeError):
     """A local release safety or verification check failed."""
+
+
+class LocalReleaseCompletedWithWarnings(LocalReleaseError):
+    """Verified target-achieved PARTIAL run; kept nonzero for compatibility."""
 
 
 def _resolved(path: str | Path) -> Path:
@@ -154,18 +174,39 @@ def build_maps_command(
     show_browser: bool = False,
     diagnostic_stack_interval_seconds: float | None = None,
     max_new_per_query: int | None = None,
+    visit_company_websites: bool = False,
+    suggested_extensions=None,
+    query_delay_seconds: float = DEFAULT_QUERY_DELAY_SECONDS,
+    max_runtime_minutes: float = DEFAULT_MAX_RUNTIME_MINUTES,
+    max_consecutive_query_failures: int = DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
 ) -> list[str]:
     """Construct the fixed authoritative Maps command for a fresh or resumed run."""
     if max_new < 1:
         raise LocalReleaseError("--max-new must be >= 1")
     if max_new_per_query is not None and max_new_per_query < 1:
         raise LocalReleaseError("--max-new-per-query must be >= 1")
+    if query_delay_seconds < 0:
+        raise LocalReleaseError("--query-delay-seconds must be >= 0")
+    if max_runtime_minutes <= 0:
+        raise LocalReleaseError("--max-runtime-minutes must be > 0")
+    if max_consecutive_query_failures < 1:
+        raise LocalReleaseError("--max-consecutive-query-failures must be >= 1")
     if not run_id.strip():
         raise LocalReleaseError("--run-id must not be empty")
     if diagnostic_stack_interval_seconds is not None:
         raise LocalReleaseError(
             "--diagnostic-stack-interval-seconds is disabled because the "
             "CPython faulthandler watchdog is unsafe"
+        )
+    try:
+        normalized_extensions = normalize_suggested_extensions(
+            suggested_extensions
+        )
+    except ValueError as error:
+        raise LocalReleaseError(str(error)) from error
+    if normalized_extensions and not visit_company_websites:
+        raise LocalReleaseError(
+            "--suggested-ext requires --visit-company-websites"
         )
     identifier_option = "--resume-run-id" if resume else "--registry-run-id"
     command = [
@@ -176,6 +217,10 @@ def build_maps_command(
         "--low-resource",
         "--discovery-mode", "authoritative",
         "--registry-database", str(_resolved(registry_path)),
+        "--qualification-policy", BATCH03_QUALIFICATION_POLICY.version,
+        "--query-delay-seconds", str(query_delay_seconds),
+        "--max-runtime-minutes", str(max_runtime_minutes),
+        "--max-consecutive-query-failures", str(max_consecutive_query_failures),
         identifier_option, run_id,
         "--authoritative-export-dir", str(_resolved(export_directory)),
     ]
@@ -183,6 +228,10 @@ def build_maps_command(
         command.append("--show-browser")
     if max_new_per_query is not None:
         command.extend(["--max-new-per-query", str(max_new_per_query)])
+    if visit_company_websites:
+        command.append("--visit-company-websites")
+        for extension in normalized_extensions:
+            command.extend(["--suggested-ext", extension])
     return command
 
 
@@ -237,6 +286,35 @@ def execute_release(
             "--diagnostic-stack-interval-seconds is disabled because the "
             "CPython faulthandler watchdog is unsafe"
         )
+    visit_company_websites = getattr(args, "visit_company_websites", False)
+    suggested_extensions = getattr(args, "suggested_ext", None)
+    if suggested_extensions and not visit_company_websites:
+        raise LocalReleaseError(
+            "--suggested-ext requires --visit-company-websites"
+        )
+    try:
+        suggested_extensions = normalize_suggested_extensions(
+            suggested_extensions
+        )
+    except ValueError as error:
+        raise LocalReleaseError(str(error)) from error
+    query_delay_seconds = getattr(
+        args, "query_delay_seconds", DEFAULT_QUERY_DELAY_SECONDS,
+    )
+    max_runtime_minutes = getattr(
+        args, "max_runtime_minutes", DEFAULT_MAX_RUNTIME_MINUTES,
+    )
+    max_consecutive_query_failures = getattr(
+        args,
+        "max_consecutive_query_failures",
+        DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
+    )
+    if query_delay_seconds < 0:
+        raise LocalReleaseError("--query-delay-seconds must be >= 0")
+    if max_runtime_minutes <= 0:
+        raise LocalReleaseError("--max-runtime-minutes must be > 0")
+    if max_consecutive_query_failures < 1:
+        raise LocalReleaseError("--max-consecutive-query-failures must be >= 1")
     show_browser = getattr(args, "show_browser", False)
     if show_browser:
         try:
@@ -263,6 +341,11 @@ def execute_release(
         show_browser=show_browser,
         diagnostic_stack_interval_seconds=stack_interval,
         max_new_per_query=getattr(args, "max_new_per_query", None),
+        visit_company_websites=visit_company_websites,
+        suggested_extensions=suggested_extensions,
+        query_delay_seconds=query_delay_seconds,
+        max_runtime_minutes=max_runtime_minutes,
+        max_consecutive_query_failures=max_consecutive_query_failures,
     )
     completed = runner(command, cwd=PROJECT_ROOT, env=environment, check=False)
     if completed.returncode != 0:
@@ -273,6 +356,27 @@ def execute_release(
         )
     status = _run_status(registry, args.run_id)
     if status != "SUCCESS":
+        if status == "PARTIAL":
+            inspection = inspect_terminal_run(
+                registry,
+                args.run_id,
+                export_directory=_resolved(args.export_directory),
+                verify_exports=True,
+            )
+            completion = inspection["completion_observability"]
+            if (
+                completion["target_reached"]
+                and completion["completed_with_warnings"]
+                and inspection["exports"]["overall_status"] == "VERIFIED"
+            ):
+                raise LocalReleaseCompletedWithWarnings(
+                    f"Run {args.run_id} reached its committed NEW-company target "
+                    "and all exports are VERIFIED, but recoverable query failures "
+                    f"{completion['failed_query_indexes']} keep the registry status "
+                    "PARTIAL. This is a verified completion with warnings, not a "
+                    "fatal Maps execution failure. Exit code remains 1 for "
+                    f"compatibility; verified pre-run backup: {pre_backup['path']}"
+                )
         raise LocalReleaseError(
             f"Run {args.run_id} ended with status {status or 'MISSING'}, not SUCCESS; "
             f"verified pre-run backup: {pre_backup['path']}"
@@ -307,12 +411,63 @@ def build_parser() -> ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     backup = subparsers.add_parser("backup", help="Create and verify an online SQLite backup")
     _add_registry_options(backup)
+    inspect = subparsers.add_parser(
+        "inspect", help="Read-only terminal-run inspection and continuation plan",
+    )
+    inspect.add_argument("--run-id", required=True)
+    inspect.add_argument(
+        "--registry-path", default=str(DEFAULT_LOCAL_REGISTRY),
+        help="Schema-v8 registry opened read-only",
+    )
+    inspect.add_argument(
+        "--export-directory", default=str(DEFAULT_LOCAL_EXPORTS),
+        help="Existing export directory to verify without regeneration",
+    )
+    inspect.add_argument(
+        "--format", choices=("text", "json"), default="text",
+    )
+    inspect.add_argument(
+        "--no-verify-exports", action="store_true",
+        help="Report export verification as not requested",
+    )
+    recover = subparsers.add_parser(
+        "recover-exports",
+        help="Recover verified exports from a terminal run without scraping",
+    )
+    recover.add_argument("--run-id", required=True)
+    recover.add_argument(
+        "--registry-path", default=str(DEFAULT_LOCAL_REGISTRY),
+        help="Schema-v8 registry opened read-only",
+    )
+    recover.add_argument(
+        "--recovery-destination", required=True,
+        help="New explicit directory; an exact verified recovery is idempotent",
+    )
+    recover.add_argument(
+        "--qualification-policy",
+        help=(
+            "Required when the run has no single recorded assessment policy; "
+            "local Maps releases use maps-dual-purpose-v4-confirmed-geography"
+        ),
+    )
 
     for name in ("run", "resume"):
         operation = subparsers.add_parser(name, help=f"{name.title()} a local Maps run")
         operation.add_argument("--query-file", required=True)
         operation.add_argument("--max-new", required=True, type=int)
         operation.add_argument("--max-new-per-query", type=int)
+        operation.add_argument(
+            "--query-delay-seconds", type=float,
+            default=DEFAULT_QUERY_DELAY_SECONDS,
+        )
+        operation.add_argument(
+            "--max-runtime-minutes", type=float,
+            default=DEFAULT_MAX_RUNTIME_MINUTES,
+        )
+        operation.add_argument(
+            "--max-consecutive-query-failures", type=int,
+            default=DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
+        )
         operation.add_argument("--run-id", required=True)
         _add_registry_options(operation)
         operation.add_argument(
@@ -328,6 +483,14 @@ def build_parser() -> ArgumentParser:
             help="Show Chrome in a visible WSLg window",
         )
         operation.add_argument(
+            "--visit-company-websites", action="store_true", default=False,
+            help="Explicitly allow bounded company website/contact-page navigation",
+        )
+        operation.add_argument(
+            "--suggested-ext", action="append", default=None,
+            help="Website subpath to inspect; requires --visit-company-websites",
+        )
+        operation.add_argument(
             "--diagnostic-stack-interval-seconds", type=float,
             help="Disabled: periodic faulthandler stack snapshots are unsafe",
         )
@@ -337,11 +500,42 @@ def build_parser() -> ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "inspect":
+            report = inspect_terminal_run(
+                args.registry_path,
+                args.run_id,
+                export_directory=args.export_directory,
+                verify_exports=not args.no_verify_exports,
+            )
+            print(
+                inspection_json(report)
+                if args.format == "json"
+                else format_terminal_run_inspection(report)
+            )
+            return 0
         if args.command == "backup":
             result = create_verified_backup(args.registry_path, args.backup_directory)
             print(f"Verified backup: {result['path']}")
             print(f"Verification: {result['manifest']}")
             print(f"SHA-256: {result['sha256']}")
+            return 0
+        if args.command == "recover-exports":
+            registry = validate_registry_path(args.registry_path)
+            result = recover_terminal_run_exports(
+                registry,
+                args.run_id,
+                args.recovery_destination,
+                policy_version=args.qualification_policy,
+            )
+            print(
+                f"Export recovery: {result['publication']} "
+                f"({result['committed_new']} committed companies)"
+            )
+            print(f"Registry status preserved: {result['status']}")
+            print(f"Recovery destination: {result['destination']}")
+            for name, export in result["verified"].items():
+                print(f"{name.title()} CSV: {export['csv']}")
+                print(f"{name.title()} manifest: {export['manifest']}")
             return 0
         result = execute_release(args)
         print(f"Run status: {result['status']}")
@@ -351,7 +545,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Post-run backup: {result['post_backup']['path']}")
         print(f"Writer-lease diagnostics: {result['lease_diagnostics']}")
         return 0
-    except (LocalReleaseError, OSError, sqlite3.Error, UnicodeError, ValueError) as error:
+    except LocalReleaseCompletedWithWarnings as warning:
+        print(f"Local release completed with warnings: {warning}", file=sys.stderr)
+        return 1
+    except (
+        LocalReleaseError, ExportRecoveryError, LookupError, OSError, sqlite3.Error,
+        UnicodeError, ValueError,
+    ) as error:
         print(f"Local release failed safely: {error}", file=sys.stderr)
         return 1
 

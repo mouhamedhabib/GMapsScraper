@@ -85,7 +85,6 @@ class DiscoveryTimestampTests(TestCase):
         scraper.get_related_images_list = lambda driver: ""
         scraper.get_about_description = lambda driver: {}
         scraper.reset_driver_for_next_run = lambda *args: None
-        scraper._web_pattern_scraper.find_patterns = lambda *args: {}
         stored = []
         scraper._file_creator.create = lambda list_of_dict_data: stored.extend(list_of_dict_data)
         with patch("utils.google_maps_scraper.discovery_timestamp", return_value=STAMP_1):

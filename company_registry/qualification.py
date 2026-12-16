@@ -22,6 +22,9 @@ from company_registry.storage import open_registry
 
 RELEVANCE_VALUES = {"TARGET", "POSSIBLE", "NOISE", "UNKNOWN"}
 ELIGIBILITY_VALUES = {"ELIGIBLE", "REVIEW", "EXCLUDED"}
+GEOGRAPHY_VALIDATION_VALUES = {
+    "MATCH", "MISMATCH", "UNKNOWN", "AMBIGUOUS", "UNDECLARED",
+}
 EMAIL_DECISIONS = {"ACCEPT", "REVIEW", "REJECT"}
 EMAIL_SOURCE_FIELDS = ("email", "emails", "email_address", "site_email")
 MAX_EMAIL_FIELD_CHARACTERS = 4096
@@ -98,6 +101,7 @@ class QualificationPolicy:
     """Versioned policy configuration; changing rules requires a new version."""
 
     version: str = "maps-dual-purpose-v3-business-relevance"
+    require_confirmed_geography: bool = False
     employment_target_categories: tuple[str, ...] = (
         "computer consultant", "computer networking service",
         "computer security service", "cybersecurity service", "it consultant",
@@ -170,16 +174,36 @@ class QualificationPolicy:
         *,
         identity_conflict: bool = False,
         location_conflict: bool = False,
+        geography_validation: str | None = None,
+        geography_validations: tuple[str, ...] = (),
     ) -> QualificationResult:
         return assess_maps_company(
             row,
             policy=self,
             identity_conflict=identity_conflict,
             location_conflict=location_conflict,
+            geography_validation=geography_validation,
+            geography_validations=geography_validations,
         )
 
 
 DEFAULT_QUALIFICATION_POLICY = QualificationPolicy()
+BATCH03_QUALIFICATION_POLICY = QualificationPolicy(
+    version="maps-dual-purpose-v4-confirmed-geography",
+    require_confirmed_geography=True,
+)
+QUALIFICATION_POLICIES = {
+    policy.version: policy
+    for policy in (DEFAULT_QUALIFICATION_POLICY, BATCH03_QUALIFICATION_POLICY)
+}
+
+
+def qualification_policy(version: str) -> QualificationPolicy:
+    """Return an explicitly named supported policy, failing closed if unknown."""
+    try:
+        return QUALIFICATION_POLICIES[version]
+    except KeyError as error:
+        raise ValueError(f"Unsupported qualification policy: {version!r}") from error
 
 
 def _contains(text: str, terms: Iterable[str]) -> bool:
@@ -384,11 +408,13 @@ def _email_evidence(row: dict) -> tuple[str, list[dict]]:
 
 def _evidence_snapshot(
     row: dict, *, identity_conflict: bool, location_conflict: bool,
+    geography_validation: str | None = None,
+    geography_validations: tuple[str, ...] = (),
 ) -> dict:
     website = _first(row, "webpage", "website", "website_url")
     domain = website if is_trustworthy_domain(website) else ""
     email, email_candidates = _email_evidence(row)
-    return {
+    evidence = {
         "name": _first(row, "title", "company_name", "name"),
         "category": _first(row, "category", "categories"),
         "description": _first(
@@ -405,6 +431,12 @@ def _evidence_snapshot(
         "identity_conflict": bool(identity_conflict),
         "location_conflict": bool(location_conflict),
     }
+    if geography_validation is not None or geography_validations:
+        evidence.update({
+            "geography_validation": geography_validation or "",
+            "company_geography_validations": list(geography_validations),
+        })
+    return evidence
 
 
 def assess_maps_company(
@@ -413,10 +445,14 @@ def assess_maps_company(
     policy: QualificationPolicy = DEFAULT_QUALIFICATION_POLICY,
     identity_conflict: bool = False,
     location_conflict: bool = False,
+    geography_validation: str | None = None,
+    geography_validations: tuple[str, ...] = (),
 ) -> QualificationResult:
     """Assess only supplied Maps evidence; no need or hiring claim is inferred."""
     evidence = _evidence_snapshot(
         row, identity_conflict=identity_conflict, location_conflict=location_conflict,
+        geography_validation=geography_validation,
+        geography_validations=geography_validations,
     )
     name = evidence["name"].casefold()
     category = evidence["category"].casefold()
@@ -428,6 +464,10 @@ def assess_maps_company(
     has_direct_contact = bool(evidence["phone"] or evidence["email"])
     has_location = bool(evidence["address"])
     conflicted = identity_conflict or location_conflict
+    geography_review = (
+        policy.require_confirmed_geography
+        and geography_validation != "MATCH"
+    )
 
     employment_reasons: list[str] = []
     # Category/description is business evidence. A keyword in the name or source
@@ -472,7 +512,10 @@ def assess_maps_company(
     else:
         employment_reasons.append("current_hiring_not_established")
 
-    if employment_relevance == "NOISE":
+    if geography_review:
+        employment_eligibility = "REVIEW"
+        employment_reasons.append("confirmed_geographic_match_required")
+    elif employment_relevance == "NOISE":
         employment_eligibility = "EXCLUDED"
     elif employment_relevance != "TARGET":
         employment_eligibility = "REVIEW"
@@ -531,7 +574,10 @@ def assess_maps_company(
     else:
         mission_reasons.append("active_mission_not_established")
 
-    if mission_relevance == "NOISE":
+    if geography_review:
+        mission_eligibility = "REVIEW"
+        mission_reasons.append("confirmed_geographic_match_required")
+    elif mission_relevance == "NOISE":
         mission_eligibility = "EXCLUDED"
     elif mission_relevance != "TARGET":
         mission_eligibility = "REVIEW"
@@ -588,6 +634,29 @@ def assess_run(
                 ORDER BY decision.decision_id""",
             (run_id,),
         ).fetchall()
+        geography_by_company: dict[str, tuple[str, ...]] = {}
+        if policy.require_confirmed_geography:
+            collected: dict[str, set[str]] = {}
+            for record in records:
+                if not record["company_id"]:
+                    continue
+                raw = json.loads(record["raw_payload_json"])
+                raw = raw if isinstance(raw, dict) else {}
+                supplied = raw.get("geography_validation")
+                status = (
+                    supplied.strip().upper()
+                    if isinstance(supplied, str) else ""
+                )
+                if not status:
+                    status = "MISSING"
+                elif status not in GEOGRAPHY_VALIDATION_VALUES:
+                    status = "MALFORMED"
+                collected.setdefault(record["company_id"], set()).add(status)
+            geography_by_company = {
+                company_id: tuple(sorted(statuses))
+                for company_id, statuses in collected.items()
+            }
+
         connection.execute("BEGIN IMMEDIATE")
         for record in records:
             if not record["company_id"]:
@@ -597,11 +666,21 @@ def assess_run(
             raw = raw if isinstance(raw, dict) else {}
             conflicts = json.loads(record["conflicts_json"])
             identity_conflict = bool(conflicts) or bool(record["requires_review"])
-            location_conflict = clean_text(raw.get("geography_validation")).upper() == "MISMATCH"
+            statuses = geography_by_company.get(record["company_id"], ())
+            geography_validation = (
+                "MATCH" if statuses == ("MATCH",) else
+                (statuses[0] if len(statuses) == 1 else "CONFLICTING")
+            ) if policy.require_confirmed_geography else None
+            location_conflict = (
+                clean_text(raw.get("geography_validation")).upper() == "MISMATCH"
+                or geography_validation == "CONFLICTING"
+            )
             result = policy.assess(
                 raw,
                 identity_conflict=identity_conflict,
                 location_conflict=location_conflict,
+                geography_validation=geography_validation,
+                geography_validations=statuses,
             )
             evidence_json = canonical_json(result.evidence)
             assessment_id = stable_id(

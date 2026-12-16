@@ -117,7 +117,10 @@ class MapsIncrementalTests(TestCase):
         registry = KnownCompanies()
         maps_url = "https://www.google.com/maps/place/X/@1,2/data=!4m2!3m1!1sChIJKnown!8m2"
         registry.add({"map_link": maps_url})
-        scraper = GoogleMaps(incremental=True, known_companies=registry, verbose=False)
+        scraper = GoogleMaps(
+            incremental=True, known_companies=registry, verbose=False,
+            visit_company_websites=True,
+        )
         scraper.validate_result_link = lambda result, driver: ("1", "2", maps_url)
         scraper.get_title = lambda driver: "Known Company"
         scraper.get_website_link = lambda driver: "https://known.test"

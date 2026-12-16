@@ -13,6 +13,7 @@ from pathlib import Path
 import resource
 from threading import Event, Lock, Thread, current_thread, get_native_id
 from time import monotonic, process_time
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from company_registry.discovery_adapter import (
@@ -32,7 +33,11 @@ from company_registry.exports import (
 )
 from company_registry.models import Classification, IdentityObservation, ResolutionAction
 from company_registry.normalization import canonical_json, normalize_google_place_id
-from company_registry.qualification import DEFAULT_QUALIFICATION_POLICY, assess_run
+from company_registry.qualification import (
+    DEFAULT_QUALIFICATION_POLICY,
+    assess_run,
+    qualification_policy,
+)
 from company_registry.query_observability import (
     finish_query_attempt,
     record_discovered_results,
@@ -61,6 +66,10 @@ from company_registry.storage import DEFAULT_DATABASE, open_registry
 
 
 DEFAULT_AUTHORITATIVE_EXPORT_DIRECTORY = Path("data/authoritative_maps")
+DEFAULT_WEBSITE_EXTENSIONS = ("contact",)
+DEFAULT_QUERY_DELAY_SECONDS = 5.0
+DEFAULT_MAX_RUNTIME_MINUTES = 240.0
+DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES = 3
 LEASE_DIAGNOSTIC_MAX_BYTES = 1024 * 1024
 LEASE_DIAGNOSTIC_BACKUP_COUNT = 3
 
@@ -149,6 +158,36 @@ class AuthoritativeResumeError(RuntimeError):
     """Phase 3C.1 deliberately rejects reuse of a durable run ID."""
 
 
+def normalize_suggested_extensions(extensions) -> tuple[str, ...]:
+    """Canonicalize bounded website paths for hashing and navigation."""
+    aliases = {
+        "contacts": "contact", "contact-us": "contact",
+        "about-us": "about",
+    }
+    normalized: list[str] = []
+    for extension in extensions or ():
+        raw_value = str(extension).strip()
+        if not raw_value:
+            continue
+        parsed = urlsplit(raw_value)
+        if (
+            parsed.scheme or parsed.netloc or parsed.query or parsed.fragment
+            or "\\" in raw_value
+        ):
+            raise ValueError(
+                "Suggested website extensions must be relative URL paths"
+            )
+        value = raw_value.strip("/").casefold()
+        if any(part in {"", ".", ".."} for part in value.split("/")):
+            raise ValueError(
+                "Suggested website extensions must be relative URL paths"
+            )
+        value = aliases.get(value, value)
+        if value and value not in normalized:
+            normalized.append(value)
+    return tuple(normalized)
+
+
 def maps_run_configuration_hash(
     queries: list[str],
     *,
@@ -156,6 +195,12 @@ def maps_run_configuration_hash(
     new_company_limit: int | None,
     max_new_per_query: int | None = None,
     export_directory: Path,
+    qualification_policy_version: str = DEFAULT_QUALIFICATION_POLICY.version,
+    visit_company_websites: bool | None = None,
+    suggested_extensions=None,
+    query_delay_seconds: float | None = None,
+    max_runtime_minutes: float | None = None,
+    max_consecutive_query_failures: int | None = None,
 ) -> str:
     """Build the exact durable configuration identity used by Maps runs."""
     configuration = {
@@ -163,13 +208,32 @@ def maps_run_configuration_hash(
         "discovery_mode": mode.value,
         "new_company_limit": new_company_limit,
         "resolver_version": RESOLVER_VERSION,
-        "qualification_policy_version": DEFAULT_QUALIFICATION_POLICY.version,
+        "qualification_policy_version": qualification_policy_version,
         "export_root": str(export_directory),
     }
     # Preserve historical configuration hashes when the optional Phase 6D
     # setting is omitted, so existing resumable runs remain compatible.
     if max_new_per_query is not None:
         configuration["max_new_per_query"] = max_new_per_query
+    if visit_company_websites is not None:
+        configuration["visit_company_websites"] = bool(visit_company_websites)
+        configuration["suggested_extensions"] = list(
+            normalize_suggested_extensions(suggested_extensions)
+        )
+    runtime_settings = (
+        query_delay_seconds,
+        max_runtime_minutes,
+        max_consecutive_query_failures,
+    )
+    if any(value is not None for value in runtime_settings):
+        if any(value is None for value in runtime_settings):
+            raise ValueError("Runtime configuration must be supplied as a complete set")
+        configuration["runtime_policy_version"] = "authoritative-runtime-v1"
+        configuration["query_delay_seconds"] = float(query_delay_seconds)
+        configuration["max_runtime_minutes"] = float(max_runtime_minutes)
+        configuration["max_consecutive_query_failures"] = int(
+            max_consecutive_query_failures
+        )
     return sha256(canonical_json(configuration).encode("utf-8")).hexdigest()
 
 
@@ -305,6 +369,12 @@ class AuthoritativeMapsSession:
         stack_snapshot_interval_seconds: float | None = None,
         lease_owner: str | None = None,
         allow_production_registry: bool = False,
+        qualification_policy_version: str = DEFAULT_QUALIFICATION_POLICY.version,
+        visit_company_websites: bool = False,
+        suggested_extensions=None,
+        query_delay_seconds: float | None = None,
+        max_runtime_minutes: float | None = None,
+        max_consecutive_query_failures: int | None = None,
     ) -> None:
         if run_id is not None and resume_run_id is not None:
             raise ValueError("run_id and resume_run_id are mutually exclusive")
@@ -316,6 +386,24 @@ class AuthoritativeMapsSession:
             raise ValueError("lease_seconds must be >= 1")
         if heartbeat_interval_seconds <= 0:
             raise ValueError("heartbeat_interval_seconds must be > 0")
+        runtime_settings = (
+            query_delay_seconds,
+            max_runtime_minutes,
+            max_consecutive_query_failures,
+        )
+        if any(value is not None for value in runtime_settings):
+            if any(value is None for value in runtime_settings):
+                raise ValueError(
+                    "Runtime configuration must be supplied as a complete set"
+                )
+            if query_delay_seconds < 0:
+                raise ValueError("query_delay_seconds must be >= 0")
+            if max_runtime_minutes <= 0:
+                raise ValueError("max_runtime_minutes must be > 0")
+            if max_consecutive_query_failures < 1:
+                raise ValueError(
+                    "max_consecutive_query_failures must be >= 1"
+                )
         if stack_snapshot_interval_seconds is not None:
             raise ValueError(
                 "Periodic stack snapshots are disabled because the CPython "
@@ -330,10 +418,35 @@ class AuthoritativeMapsSession:
             mode=self.mode,
             allow_production_registry=allow_production_registry,
         )
+        self.qualification_policy = qualification_policy(
+            qualification_policy_version
+        )
+        self.visit_company_websites = bool(visit_company_websites)
+        self.suggested_extensions = normalize_suggested_extensions(
+            suggested_extensions
+            if suggested_extensions is not None
+            else (DEFAULT_WEBSITE_EXTENSIONS if self.visit_company_websites else ())
+        )
+        if self.suggested_extensions and not self.visit_company_websites:
+            raise ValueError(
+                "Suggested website extensions require website enrichment"
+            )
         self.is_resume = resume_run_id is not None
         self.run_id = resume_run_id or run_id or f"maps-{uuid4()}"
         self.new_company_limit = new_company_limit
         self.max_new_per_query = max_new_per_query
+        self.query_delay_seconds = (
+            None if query_delay_seconds is None else float(query_delay_seconds)
+        )
+        self.max_runtime_minutes = (
+            None if max_runtime_minutes is None else float(max_runtime_minutes)
+        )
+        self.max_consecutive_query_failures = (
+            None
+            if max_consecutive_query_failures is None
+            else int(max_consecutive_query_failures)
+        )
+        self.uses_legacy_runtime_semantics = False
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.lease_owner = lease_owner or f"maps-writer-{uuid4()}"
@@ -366,6 +479,36 @@ class AuthoritativeMapsSession:
             new_company_limit=self.new_company_limit,
             max_new_per_query=self.max_new_per_query,
             export_directory=self.export_directory,
+            qualification_policy_version=self.qualification_policy.version,
+            visit_company_websites=self.visit_company_websites,
+            suggested_extensions=self.suggested_extensions,
+            query_delay_seconds=self.query_delay_seconds,
+            max_runtime_minutes=self.max_runtime_minutes,
+            max_consecutive_query_failures=(
+                self.max_consecutive_query_failures
+            ),
+        )
+
+    def _phase4_configuration_hash(self, queries: list[str]) -> str:
+        return maps_run_configuration_hash(
+            queries,
+            mode=self.mode,
+            new_company_limit=self.new_company_limit,
+            max_new_per_query=self.max_new_per_query,
+            export_directory=self.export_directory,
+            qualification_policy_version=self.qualification_policy.version,
+            visit_company_websites=self.visit_company_websites,
+            suggested_extensions=self.suggested_extensions,
+        )
+
+    def _legacy_configuration_hash(self, queries: list[str]) -> str:
+        return maps_run_configuration_hash(
+            queries,
+            mode=self.mode,
+            new_company_limit=self.new_company_limit,
+            max_new_per_query=self.max_new_per_query,
+            export_directory=self.export_directory,
+            qualification_policy_version=self.qualification_policy.version,
         )
 
     def _create_run(self) -> None:
@@ -417,6 +560,29 @@ class AuthoritativeMapsSession:
         normalized_queries = [query.strip() for query in queries if query.strip()]
         config_hash = self._configuration_hash(queries)
         if self.is_resume:
+            connection = open_registry(self.database)
+            try:
+                stored_hash = connection.execute(
+                    "SELECT run_config_hash FROM discovery_runs WHERE run_id=?",
+                    (self.run_id,),
+                ).fetchone()
+            finally:
+                connection.close()
+            phase4_compatible = (
+                stored_hash is not None
+                and stored_hash["run_config_hash"]
+                == self._phase4_configuration_hash(queries)
+            )
+            pre_phase4_compatible = (
+                stored_hash is not None
+                and stored_hash["run_config_hash"]
+                == self._legacy_configuration_hash(queries)
+                and self.visit_company_websites
+                and self.suggested_extensions == DEFAULT_WEBSITE_EXTENSIONS
+            )
+            if phase4_compatible or pre_phase4_compatible:
+                config_hash = stored_hash["run_config_hash"]
+                self.uses_legacy_runtime_semantics = True
             self.recovery_checkpoint = acquire_resume_lease(
                 self.database,
                 self.run_id,
@@ -831,6 +997,22 @@ class AuthoritativeMapsSession:
         """Read durable NEW-company capacity directly from SQLite."""
         return get_run_budget_snapshot(self.database, self.run_id)
 
+    def query_status_snapshot(self) -> dict[int, str]:
+        """Return the durable query ledger without mutating resume state."""
+        connection = open_registry(self.database)
+        try:
+            return {
+                int(row["query_index"]): str(row["query_status"])
+                for row in connection.execute(
+                    "SELECT query_index, query_status "
+                    "FROM discovery_run_queries WHERE run_id=? "
+                    "ORDER BY query_index",
+                    (self.run_id,),
+                )
+            }
+        finally:
+            connection.close()
+
     def query_budget_snapshot(self, query_index: int) -> QueryBudgetSnapshot:
         """Read durable NEW-company capacity for one configured query."""
         return get_query_budget_snapshot(self.database, self.run_id, query_index)
@@ -913,17 +1095,21 @@ class AuthoritativeMapsSession:
                 failure_injector=inject("discovery"),
                 verified_maps_publication=True,
             )
-            self.qualification_result = assess_run(self.database, self.run_id)
+            self.qualification_result = assess_run(
+                self.database, self.run_id, policy=self.qualification_policy,
+            )
             for purpose in ("employment", "mission"):
                 export_qualified_leads(
                     self.database,
                     self.run_id,
                     self.export_directory,
                     purpose=purpose,
+                    policy_version=self.qualification_policy.version,
                     failure_injector=inject(purpose),
                 )
             verified = verify_run_exports(
                 self.database, self.run_id, self.export_directory,
+                policy_version=self.qualification_policy.version,
             )
             self.export_result = verified["discovery"]
             self.qualified_export_results = {
@@ -970,6 +1156,12 @@ def recover_finalizing_run(
     lease_owner: str | None = None,
     failure_injector: FailureInjector | None = None,
     allow_production_registry: bool = False,
+    qualification_policy_version: str = DEFAULT_QUALIFICATION_POLICY.version,
+    visit_company_websites: bool = False,
+    suggested_extensions=None,
+    query_delay_seconds: float | None = None,
+    max_runtime_minutes: float | None = None,
+    max_consecutive_query_failures: int | None = None,
 ) -> dict:
     """Explicitly rebuild, verify, and finish one fenced FINALIZING Maps run."""
     parsed_mode = parse_discovery_mode(mode)
@@ -982,13 +1174,61 @@ def recover_finalizing_run(
         allow_production_registry=allow_production_registry,
     )
     owner = lease_owner or f"maps-finalizer-{uuid4()}"
+    policy = qualification_policy(qualification_policy_version)
+    normalized_extensions = normalize_suggested_extensions(
+        suggested_extensions
+        if suggested_extensions is not None
+        else (DEFAULT_WEBSITE_EXTENSIONS if visit_company_websites else ())
+    )
+    if normalized_extensions and not visit_company_websites:
+        raise ValueError("Suggested website extensions require website enrichment")
     config_hash = maps_run_configuration_hash(
         queries,
         mode=parsed_mode,
         new_company_limit=new_company_limit,
         max_new_per_query=max_new_per_query,
         export_directory=export_path,
+        qualification_policy_version=policy.version,
+        visit_company_websites=visit_company_websites,
+        suggested_extensions=normalized_extensions,
+        query_delay_seconds=query_delay_seconds,
+        max_runtime_minutes=max_runtime_minutes,
+        max_consecutive_query_failures=max_consecutive_query_failures,
     )
+    connection = open_registry(database_path)
+    try:
+        stored_hash = connection.execute(
+            "SELECT run_config_hash FROM discovery_runs WHERE run_id=?", (run_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    legacy_hash = maps_run_configuration_hash(
+        queries,
+        mode=parsed_mode,
+        new_company_limit=new_company_limit,
+        max_new_per_query=max_new_per_query,
+        export_directory=export_path,
+        qualification_policy_version=policy.version,
+    )
+    phase4_hash = maps_run_configuration_hash(
+        queries,
+        mode=parsed_mode,
+        new_company_limit=new_company_limit,
+        max_new_per_query=max_new_per_query,
+        export_directory=export_path,
+        qualification_policy_version=policy.version,
+        visit_company_websites=visit_company_websites,
+        suggested_extensions=normalized_extensions,
+    )
+    if stored_hash is not None and stored_hash["run_config_hash"] == phase4_hash:
+        config_hash = phase4_hash
+    if (
+        stored_hash is not None
+        and stored_hash["run_config_hash"] == legacy_hash
+        and visit_company_websites
+        and normalized_extensions == DEFAULT_WEBSITE_EXTENSIONS
+    ):
+        config_hash = legacy_hash
     acquired = False
     acquire_finalization_lease(
         database_path,
@@ -1000,7 +1240,7 @@ def recover_finalizing_run(
     )
     acquired = True
     try:
-        qualification = assess_run(database_path, run_id)
+        qualification = assess_run(database_path, run_id, policy=policy)
         heartbeat_run_lease(
             database_path, run_id, owner, lease_seconds=lease_seconds,
         )
@@ -1009,6 +1249,7 @@ def recover_finalizing_run(
             run_id,
             export_path,
             failure_injector=failure_injector,
+            policy_version=policy.version,
         )
         heartbeat_run_lease(
             database_path, run_id, owner, lease_seconds=lease_seconds,

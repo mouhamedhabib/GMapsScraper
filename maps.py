@@ -26,7 +26,13 @@ from pathlib import Path
 import sys
 
 from company_registry.discovery_adapter import DiscoveryMode, parse_discovery_mode
-from company_registry.maps_authoritative import DEFAULT_AUTHORITATIVE_EXPORT_DIRECTORY
+from company_registry.maps_authoritative import (
+    DEFAULT_AUTHORITATIVE_EXPORT_DIRECTORY,
+    DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
+    DEFAULT_MAX_RUNTIME_MINUTES,
+    DEFAULT_QUERY_DELAY_SECONDS,
+)
+from company_registry.qualification import QUALIFICATION_POLICIES
 from company_registry.shadow import (
     DEFAULT_REPORT_DIRECTORY,
     DEFAULT_SHADOW_DATABASE,
@@ -77,6 +83,12 @@ def run_maps_discovery(
     allow_production_registry=False,
     diagnostic_stack_interval_seconds=None,
     max_new_per_query=None,
+    qualification_policy_version=None,
+    visit_company_websites=False,
+    suggested_extensions=None,
+    query_delay_seconds=DEFAULT_QUERY_DELAY_SECONDS,
+    max_runtime_minutes=DEFAULT_MAX_RUNTIME_MINUTES,
+    max_consecutive_query_failures=DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
 ):
     """Run the existing Maps pipeline incrementally and return its counters."""
     if windowed:
@@ -110,6 +122,12 @@ def run_maps_discovery(
             allow_production_registry=allow_production_registry,
             diagnostic_stack_interval_seconds=diagnostic_stack_interval_seconds,
             max_new_per_query=max_new_per_query,
+            qualification_policy_version=qualification_policy_version,
+            visit_company_websites=visit_company_websites,
+            suggested_ext=suggested_extensions,
+            query_delay_seconds=query_delay_seconds,
+            max_runtime_minutes=max_runtime_minutes,
+            max_consecutive_query_failures=max_consecutive_query_failures,
         )
         stats = algo.fast_search_algorithm(queries)
     finally:
@@ -164,6 +182,21 @@ class GMapsScraper:
             ),
         )
         parser.add_argument(
+            '--query-delay-seconds', type=float,
+            default=DEFAULT_QUERY_DELAY_SECONDS,
+            help='Interruptible delay between authoritative queries (default: 5)',
+        )
+        parser.add_argument(
+            '--max-runtime-minutes', type=float,
+            default=DEFAULT_MAX_RUNTIME_MINUTES,
+            help='Per-execution authoritative runtime ceiling (default: 240)',
+        )
+        parser.add_argument(
+            '--max-consecutive-query-failures', type=int,
+            default=DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
+            help='Stop after this many consecutive terminal query failures (default: 3)',
+        )
+        parser.add_argument(
             '--incremental', action='store_true',
             help='Make --limit count only new companies and skip known identities early',
         )
@@ -176,6 +209,13 @@ class GMapsScraper:
         parser.add_argument('-se', '--suggested-ext',
                             help='Suggested URL extensions to try (can be specified multiple times)', action='append',
                             default=None)
+        parser.add_argument(
+            '--visit-company-websites', action='store_true', default=False,
+            help=(
+                'Explicitly allow bounded navigation to Maps-provided company '
+                'websites and configured contact paths'
+            ),
+        )
         parser.add_argument('-wb', '--windowed-browser', '--show-browser',
                             help='Show Chrome in a visible WSLg window', action='store_false',
                             default=True)
@@ -256,6 +296,15 @@ class GMapsScraper:
             ),
         )
         parser.add_argument(
+            '--qualification-policy',
+            dest='qualification_policy_version',
+            choices=sorted(QUALIFICATION_POLICIES),
+            help=(
+                'Explicit qualification policy for a fresh, resumed, or '
+                'continued authoritative run'
+            ),
+        )
+        parser.add_argument(
             '--diagnostic-stack-interval-seconds', type=float,
             help=(
                 'Disabled: periodic faulthandler stack snapshots are unsafe'
@@ -298,6 +347,16 @@ class GMapsScraper:
             parser.error("--browser-wait must be >= 1")
         if self._args.scroll_minutes < 1:
             parser.error("--scroll-minutes must be >= 1")
+        if self._args.query_delay_seconds < 0:
+            parser.error("--query-delay-seconds must be >= 0")
+        if self._args.max_runtime_minutes <= 0:
+            parser.error("--max-runtime-minutes must be > 0")
+        if self._args.max_consecutive_query_failures < 1:
+            parser.error("--max-consecutive-query-failures must be >= 1")
+        if self._args.suggested_ext and not self._args.visit_company_websites:
+            parser.error(
+                "--suggested-ext requires --visit-company-websites"
+            )
         if self._args.incremental and self._args.output_format != "CSV":
             parser.error("--incremental requires --output-format CSV for restart-safe state")
         selected = self._args.discovery_mode or "legacy"
@@ -311,6 +370,15 @@ class GMapsScraper:
         self._effective_mode = parse_discovery_mode(selected)
         if self._effective_mode.is_authoritative and not self._args.registry_database:
             parser.error("authoritative modes require --registry-database")
+        if self._effective_mode.is_authoritative and self._args.threads != 1:
+            parser.error("authoritative modes require --threads 1")
+        if (
+            self._args.qualification_policy_version
+            and not self._effective_mode.is_authoritative
+        ):
+            parser.error(
+                "--qualification-policy requires an authoritative discovery mode"
+            )
         if self._args.max_new_per_query is not None and not self._effective_mode.is_authoritative:
             parser.error("--max-new-per-query requires an authoritative discovery mode")
         if self._args.resume_run_id and self._args.registry_run_id:
@@ -327,6 +395,13 @@ class GMapsScraper:
             parser.error(
                 "--diagnostic-stack-interval-seconds is disabled because the "
                 "CPython faulthandler watchdog is unsafe"
+            )
+        if (
+            self._effective_mode.is_authoritative
+            and not self._args.qualification_policy_version
+        ):
+            parser.error(
+                "authoritative modes require an explicit --qualification-policy"
             )
 
     @staticmethod
@@ -385,6 +460,7 @@ class GMapsScraper:
                 headless=self._args.windowed_browser,
                 wait_time=self._args.browser_wait,
                 suggested_ext=self._args.suggested_ext,
+                visit_company_websites=self._args.visit_company_websites,
                 output_path=self._args.output_folder,
                 workers=threads_limit,
                 result_range=limit_results,
@@ -407,6 +483,14 @@ class GMapsScraper:
                     self._args.diagnostic_stack_interval_seconds
                 ),
                 max_new_per_query=self._args.max_new_per_query,
+                qualification_policy_version=(
+                    self._args.qualification_policy_version
+                ),
+                query_delay_seconds=self._args.query_delay_seconds,
+                max_runtime_minutes=self._args.max_runtime_minutes,
+                max_consecutive_query_failures=(
+                    self._args.max_consecutive_query_failures
+                ),
             )
             stats = algo_obj.fast_search_algorithm(queries_list)
         except (FileNotFoundError, ValueError) as exception:
@@ -429,7 +513,11 @@ class GMapsScraper:
             termination = self._stats.get("run_observability", {}).get(
                 "termination_reason"
             )
-            if export is None and termination == "INTERRUPTED":
+            if export is None and termination in {
+                "INTERRUPTED", "RUNTIME_LIMIT_REACHED",
+                "FAILURE_THRESHOLD_REACHED", "VERIFICATION_ABORT",
+                "CONSENT_ABORT", "NETWORK_FAILURE",
+            }:
                 return None
             if export is None:
                 raise RuntimeError(

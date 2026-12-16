@@ -14,7 +14,7 @@ from typing import Callable
 from company_registry.normalization import canonical_json, clean_text
 from company_registry.qualification import DEFAULT_QUALIFICATION_POLICY
 from company_registry.schema import SCHEMA_VERSION
-from company_registry.storage import open_registry
+from company_registry.storage import open_registry_readonly
 
 
 FailureInjector = Callable[[str], None]
@@ -53,7 +53,7 @@ def _safe_run_token(run_id: str) -> str:
 
 
 def _new_company_rows(database: Path, run_id: str) -> tuple[list[dict], list[str]]:
-    connection = open_registry(database)
+    connection = open_registry_readonly(database)
     try:
         if connection.execute(
             "SELECT 1 FROM discovery_runs WHERE run_id=?", (run_id,),
@@ -215,7 +215,7 @@ def _qualified_rows(
     relevance_column = f"{purpose}_relevance"
     eligibility_column = f"{purpose}_eligibility"
     reasons_column = f"{purpose}_reasons_json"
-    connection = open_registry(database)
+    connection = open_registry_readonly(database)
     try:
         if connection.execute(
             "SELECT 1 FROM discovery_runs WHERE run_id=?", (run_id,),
@@ -317,7 +317,7 @@ def _review_rows(
     relevance_column = f"{purpose}_relevance"
     eligibility_column = f"{purpose}_eligibility"
     reasons_column = f"{purpose}_reasons_json"
-    connection = open_registry(database)
+    connection = open_registry_readonly(database)
     try:
         if connection.execute(
             "SELECT 1 FROM discovery_runs WHERE run_id=?", (run_id,),
@@ -740,6 +740,7 @@ def recover_run_exports(
     run_id: str,
     output_directory: str | Path,
     *,
+    policy_version: str = DEFAULT_QUALIFICATION_POLICY.version,
     failure_injector: FailureInjector | None = None,
 ) -> dict:
     """Preserve valid artifacts and deterministically replace invalid ones."""
@@ -756,7 +757,7 @@ def recover_run_exports(
         try:
             verify_run_export(
                 database, run_id, output_directory, name,
-                policy_version=DEFAULT_QUALIFICATION_POLICY.version,
+                policy_version=policy_version,
             )
             return True
         except Exception:
@@ -777,11 +778,12 @@ def recover_run_exports(
         else:
             export_qualified_leads(
                 database, run_id, output_directory, purpose=purpose,
+                policy_version=policy_version,
                 failure_injector=inject(purpose),
             )
             rebuilt.append(purpose)
     verified = verify_run_exports(
         database, run_id, output_directory,
-        policy_version=DEFAULT_QUALIFICATION_POLICY.version,
+        policy_version=policy_version,
     )
     return {"verified": verified, "rebuilt": rebuilt, "preserved": preserved}

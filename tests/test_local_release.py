@@ -8,12 +8,15 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from company_registry.maps_authoritative import AuthoritativeMapsSession, maps_observation
 from company_registry.storage import initialize_registry
+from utils.run_acceptance_budget import RunAcceptanceBudget
 from local_release import (
     DEFAULT_BROWSER_HOME,
     DEFAULT_LOCAL_EXPORTS,
     DEFAULT_LOCAL_REGISTRY,
     LocalReleaseError,
+    LocalReleaseCompletedWithWarnings,
     build_maps_command,
     build_parser,
     create_verified_backup,
@@ -44,6 +47,11 @@ class LocalReleaseTests(TestCase):
             show_browser=False,
             diagnostic_stack_interval_seconds=None,
             max_new_per_query=None,
+            visit_company_websites=False,
+            suggested_ext=None,
+            query_delay_seconds=5.0,
+            max_runtime_minutes=240.0,
+            max_consecutive_query_failures=3,
         )
 
     def test_parser_uses_permanent_local_defaults(self):
@@ -57,6 +65,11 @@ class LocalReleaseTests(TestCase):
         self.assertFalse(args.show_browser)
         self.assertIsNone(args.diagnostic_stack_interval_seconds)
         self.assertIsNone(args.max_new_per_query)
+        self.assertFalse(args.visit_company_websites)
+        self.assertIsNone(args.suggested_ext)
+        self.assertEqual(args.query_delay_seconds, 5.0)
+        self.assertEqual(args.max_runtime_minutes, 240.0)
+        self.assertEqual(args.max_consecutive_query_failures, 3)
 
     def test_fresh_command_is_fixed_to_authoritative_local_options(self):
         command = build_maps_command(
@@ -94,6 +107,48 @@ class LocalReleaseTests(TestCase):
         )
         self.assertIn("--show-browser", command)
 
+    def test_runtime_controls_are_always_forwarded(self):
+        command = build_maps_command(
+            query_file="queries.txt", max_new=3, run_id="daily-1",
+            query_delay_seconds=7.5, max_runtime_minutes=180,
+            max_consecutive_query_failures=2,
+        )
+        self.assertEqual(command[command.index("--query-delay-seconds") + 1], "7.5")
+        self.assertEqual(command[command.index("--max-runtime-minutes") + 1], "180")
+        self.assertEqual(
+            command[command.index("--max-consecutive-query-failures") + 1],
+            "2",
+        )
+
+    def test_website_opt_in_and_normalized_extensions_are_forwarded(self):
+        command = build_maps_command(
+            query_file="queries.txt", max_new=3, run_id="daily-1",
+            visit_company_websites=True,
+            suggested_extensions=["/Contact-Us/", "CONTACT", "about-us"],
+        )
+        self.assertIn("--visit-company-websites", command)
+        extensions = [
+            command[index + 1]
+            for index, value in enumerate(command)
+            if value == "--suggested-ext"
+        ]
+        self.assertEqual(extensions, ["contact", "about"])
+        self.assertIn("maps-dual-purpose-v4-confirmed-geography", command)
+
+    def test_suggested_extensions_without_opt_in_fail_before_backup(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = self.make_registry(root)
+            args = self.release_args(root, registry)
+            args.suggested_ext = ["contact"]
+            runner = Mock()
+            with patch("local_release.create_verified_backup") as backup, self.assertRaisesRegex(
+                LocalReleaseError, "requires --visit-company-websites",
+            ):
+                execute_release(args, runner=runner)
+            backup.assert_not_called()
+            runner.assert_not_called()
+
     def test_stack_snapshot_watchdog_cannot_be_forwarded(self):
         default = build_maps_command(
             query_file="queries.txt", max_new=3, run_id="daily-1", resume=True,
@@ -106,6 +161,20 @@ class LocalReleaseTests(TestCase):
                 query_file="queries.txt", max_new=3, run_id="daily-1",
                 diagnostic_stack_interval_seconds=30,
             )
+
+    def test_invalid_runtime_setting_fails_before_backup(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = self.make_registry(root)
+            args = self.release_args(root, registry)
+            args.max_runtime_minutes = 0
+            runner = Mock()
+            with patch("local_release.create_verified_backup") as backup, self.assertRaisesRegex(
+                LocalReleaseError, "--max-runtime-minutes must be > 0",
+            ):
+                execute_release(args, runner=runner)
+            backup.assert_not_called()
+            runner.assert_not_called()
 
     def test_production_and_shadow_paths_are_rejected(self):
         for relative in ("data/company_registry.db", "data/company_registry_shadow.db"):
@@ -259,6 +328,63 @@ class LocalReleaseTests(TestCase):
             verify.assert_called_once_with(
                 registry.resolve(), args.run_id, (root / "exports").resolve()
             )
+
+    def test_verified_target_achieved_partial_is_reported_as_warnings(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = self.make_registry(root)
+            args = self.release_args(root, registry, command="resume")
+            session = AuthoritativeMapsSession(
+                registry,
+                root / "exports",
+                run_id=args.run_id,
+                new_company_limit=1,
+            )
+            session.configure_queries(["software companies Tunis"])
+            session.start_query(0)
+            session.resolve(
+                maps_observation({
+                    "title": "Warning Company",
+                    "map_link": (
+                        "https://www.google.com/maps/place/Warning/"
+                        "data=!4m1!1sChIJ-Local-Warning"
+                    ),
+                    "webpage": "https://warning.test",
+                    "phone_number": "+216 71 000001",
+                    "address": "1 Tunis Street, Tunis",
+                }, query="software companies Tunis",
+                    observed_at="2026-12-15T12:00:00+00:00"),
+                RunAcceptanceBudget(1),
+                query_index=0,
+            )
+            session.finish_query(0, "FAILED")
+            session.complete(status="PARTIAL")
+
+            with self.assertRaisesRegex(
+                LocalReleaseCompletedWithWarnings,
+                "verified completion with warnings.*Exit code remains 1",
+            ):
+                execute_release(
+                    args, runner=Mock(return_value=CompletedProcess([], 0))
+                )
+
+    def test_export_verification_failure_remains_fatal(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = self.make_registry(root)
+            args = self.release_args(root, registry)
+            with patch(
+                "local_release.create_verified_backup",
+                return_value={"path": root / "pre.db"},
+            ), patch(
+                "local_release._run_status", return_value="SUCCESS",
+            ), patch(
+                "local_release.verify_run_exports",
+                side_effect=OSError("manifest mismatch"),
+            ), self.assertRaisesRegex(OSError, "manifest mismatch"):
+                execute_release(
+                    args, runner=Mock(return_value=CompletedProcess([], 0))
+                )
 
     def test_resume_requires_an_existing_run_before_launch(self):
         with TemporaryDirectory() as directory:

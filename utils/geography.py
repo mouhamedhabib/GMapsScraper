@@ -13,6 +13,10 @@ from unicodedata import normalize as unicode_normalize
 
 
 UNAVAILABLE_VALUES = {"", "n/a", "none", "not available", "null", "unknown"}
+GEOGRAPHY_VALIDATION_STATUSES = (
+    "MATCH", "MISMATCH", "UNKNOWN", "AMBIGUOUS", "UNDECLARED",
+)
+GEOGRAPHY_EVIDENCE_VERSION = "maps-geography-evidence-v1"
 
 
 class QuerySpecificationError(ValueError):
@@ -276,6 +280,222 @@ def coerce_maps_query_spec(value):
     return parse_maps_query_spec(value)
 
 
+def _display_geo_value(value):
+    return " ".join(unicode_normalize("NFKC", str(value or "")).split()).strip(" ,")
+
+
+def _country_display(value):
+    cleaned = _display_geo_value(value)
+    return normalize_country(cleaned) or cleaned
+
+
+def _geo_comparison_key(value, *, country=False):
+    cleaned = _country_display(value) if country else _display_geo_value(value)
+    return " ".join(
+        sub(r"[^\w]+", " ", unicode_normalize("NFKC", cleaned).casefold()).split()
+    )
+
+
+def _format_observed_location(city, country):
+    city = _display_geo_value(city)
+    country = _country_display(country)
+    if city and country:
+        return f"{city}, {country}"
+    return country or city
+
+
+def _plausible_terminal_country(value):
+    cleaned = _display_geo_value(value)
+    if not cleaned or any(character.isdigit() for character in cleaned):
+        return False
+    words = compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", IGNORECASE).findall(cleaned)
+    return 1 <= len(words) <= 5
+
+
+def _clean_address_city_component(value):
+    candidate = _display_geo_value(value)
+    candidate = sub(r"^\s*\d[\d\s-]*\s+", "", candidate)
+    candidate = sub(r"\s+[A-Z]{2,4}\s+\d{3,10}\s*$", "", candidate).strip()
+    candidate = sub(r"\s+\d{3,10}\s*$", "", candidate).strip()
+    if not candidate or candidate.casefold() in UNAVAILABLE_VALUES:
+        return ""
+    if any(character.isdigit() for character in candidate):
+        return ""
+    if 2 <= len(candidate) <= 3 and candidate.isupper():
+        return ""
+    words = candidate.split()
+    return candidate if 1 <= len(words) <= 6 else ""
+
+
+def _maps_address_evidence(address):
+    """Extract only evidence present in a Maps address, with confidence data."""
+    original = clean_geo_value(address)
+    result = {
+        "address": original,
+        "country": "",
+        "city": "",
+        "country_confidence": "NONE",
+        "city_confidence": "NONE",
+        "source": "none",
+        "conflicts": [],
+    }
+    if not original:
+        return result
+
+    parts = [_display_geo_value(part) for part in original.split(",")]
+    parts = [part for part in parts if part]
+    result["source"] = "maps_address"
+    known_countries = {match[2] for match in _country_matches(original)}
+    if len(known_countries) > 1:
+        result["conflicts"].append("multiple_country_names_in_address")
+
+    country_index = None
+    if len(parts) >= 2 and _plausible_terminal_country(parts[-1]):
+        terminal_parts = [
+            part.strip() for part in compile(r"[/|]").split(parts[-1]) if part.strip()
+        ]
+        if len(terminal_parts) > 1 and all(
+            _plausible_terminal_country(part) for part in terminal_parts
+        ):
+            result["conflicts"].append("multiple_terminal_country_candidates")
+        else:
+            result["country"] = _country_display(parts[-1])
+            result["country_confidence"] = "HIGH"
+            country_index = len(parts) - 1
+
+    if country_index is not None:
+        city_index = country_index - 1
+        city = _clean_address_city_component(parts[city_index])
+        if city:
+            result["city"] = city
+            # A preceding street/building component makes a differing locality
+            # strong enough to prove a city conflict. A bare "district, country"
+            # remains medium-confidence and cannot prove mismatch by itself.
+            street_context = parts[:city_index]
+            result["city_confidence"] = (
+                "HIGH"
+                if street_context and any(
+                    any(character.isdigit() for character in part)
+                    for part in street_context
+                )
+                else "MEDIUM"
+            )
+        return result
+
+    # Preserve the existing conservative known-city fallback for Maps addresses
+    # which omit a country, while retaining the address as the sole evidence.
+    legacy = extract_address_geography(original)
+    if legacy["country"] and legacy["city"]:
+        result.update({
+            "country": legacy["country"],
+            "city": legacy["city"],
+            "country_confidence": "MEDIUM",
+            "city_confidence": "MEDIUM",
+        })
+    return result
+
+
+def build_maps_geography_evidence(
+    query_spec,
+    *,
+    address="",
+    country="",
+    city="",
+):
+    """Build observed-only location fields and compare them with query intent."""
+    spec = coerce_maps_query_spec(query_spec)
+    address_evidence = _maps_address_evidence(address)
+    structured_country = _country_display(country)
+    structured_city = _display_geo_value(city)
+    sources = []
+    if address_evidence["address"]:
+        sources.append("maps_address")
+    if structured_country or structured_city:
+        sources.append("maps_structured_location")
+
+    conflicts = list(address_evidence["conflicts"])
+    address_country = address_evidence["country"]
+    address_city = address_evidence["city"]
+    if structured_country and address_country and (
+        _geo_comparison_key(structured_country, country=True)
+        != _geo_comparison_key(address_country, country=True)
+    ):
+        conflicts.append("structured_country_conflicts_with_address")
+    if structured_city and address_city and (
+        _geo_comparison_key(structured_city)
+        != _geo_comparison_key(address_city)
+    ):
+        conflicts.append("structured_city_conflicts_with_address")
+
+    observed_country = "" if any("country" in item for item in conflicts) else (
+        structured_country or address_country
+    )
+    observed_city = "" if any("city" in item for item in conflicts) else (
+        structured_city or address_city
+    )
+    country_confidence = (
+        "HIGH" if structured_country else address_evidence["country_confidence"]
+    )
+    city_confidence = "HIGH" if structured_city else address_evidence["city_confidence"]
+    # Preserve the operator's declared spelling in raw target metadata. Alias
+    # canonicalization is comparison-only and never rewrites query intent.
+    target_country = _display_geo_value(spec.target_country)
+    target_city = _display_geo_value(spec.target_city)
+
+    if spec.geography_source == "UNDECLARED" or not (target_country or target_city):
+        status = "UNDECLARED"
+        reason = "target_geography_not_declared"
+    elif conflicts:
+        status = "AMBIGUOUS"
+        reason = "observed_geography_has_conflicting_evidence"
+    elif target_country and not observed_country:
+        status = "UNKNOWN"
+        reason = "observed_country_missing"
+    elif target_country and (
+        _geo_comparison_key(target_country, country=True)
+        != _geo_comparison_key(observed_country, country=True)
+    ):
+        status = "MISMATCH"
+        reason = "observed_country_conflicts_with_target"
+    elif target_city and not observed_city:
+        status = "UNKNOWN"
+        reason = "observed_city_missing"
+    elif target_city and _geo_comparison_key(target_city) != _geo_comparison_key(observed_city):
+        if city_confidence == "HIGH":
+            status = "MISMATCH"
+            reason = "observed_city_conflicts_with_target"
+        else:
+            status = "UNKNOWN"
+            reason = "observed_locality_cannot_prove_city_conflict"
+    else:
+        status = "MATCH"
+        reason = "all_declared_target_components_match_observed_evidence"
+
+    original_address = address_evidence["address"]
+    observed_location = original_address or _format_observed_location(
+        observed_city, observed_country,
+    )
+    return {
+        "country": observed_country,
+        "city": observed_city,
+        "location": observed_location,
+        "query_target_country": target_country,
+        "query_target_city": target_city,
+        "query_target_location": spec.target_location,
+        "query_geography_source": spec.geography_source,
+        "observed_country": observed_country,
+        "observed_city": observed_city,
+        "observed_location": observed_location,
+        "observed_address": original_address,
+        "observed_country_confidence": country_confidence,
+        "observed_city_confidence": city_confidence,
+        "geography_validation": status,
+        "geography_evidence_source": "+".join(sources) if sources else "none",
+        "geography_validation_reason": reason,
+        "geography_evidence_version": GEOGRAPHY_EVIDENCE_VERSION,
+    }
+
+
 def extract_queries_geography(source_queries):
     """Resolve compatible semicolon-separated queries without hiding conflicts."""
     candidates = [
@@ -340,25 +560,20 @@ def extract_address_geography(address):
     return {"country": "", "city": "", "location": original}
 
 
-def resolve_maps_geography(address="", source_query="", country="", city=""):
-    """Prefer Maps/address values, then fill compatible gaps from the query."""
-    direct_country = normalize_country(country)
-    direct_city = clean_geo_value(city)
-    address_geo = extract_address_geography(address)
-    query_geo = extract_queries_geography(source_query)
+def resolve_maps_geography(
+    address="", source_query="", country="", city="", *, query_spec=None,
+):
+    """Return observed-only Maps geography plus target-validation metadata.
 
-    resolved_country = address_geo["country"] or direct_country
-    resolved_city = address_geo["city"] or direct_city
-    if not resolved_country:
-        resolved_country = query_geo["country"]
-    if not resolved_city and (
-        not resolved_country or query_geo["country"] == resolved_country
-    ):
-        resolved_city = query_geo["city"]
-    return {
-        "country": resolved_country,
-        "city": resolved_city,
-        "location": address_geo["location"] or format_location(
-            resolved_city, resolved_country
-        ),
-    }
+    ``source_query`` is retained for API compatibility and can establish target
+    intent, but it is never used to populate observed fields.
+    """
+    if query_spec is None:
+        query_spec = (
+            coerce_maps_query_spec(source_query)
+            if str(source_query or "").strip()
+            else MapsQuerySpec(search_text="")
+        )
+    return build_maps_geography_evidence(
+        query_spec, address=address, country=country, city=city,
+    )
