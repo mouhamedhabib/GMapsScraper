@@ -59,6 +59,8 @@ Start with the exact behavior under change. Key suites include:
 - `tests/test_partial_run_inspection.py`
 - `tests/test_company_registry_query_budget.py`
 - `tests/test_company_registry_query_observability.py`
+- `tests/test_gs02_imp00_compatibility.py` (browser, release-command, and
+  three-artifact publication compatibility locks)
 - Maps geography, result collection, website navigation, resource, audit, and
   legacy-safety tests under `tests/`.
 
@@ -91,4 +93,3 @@ completion-with-warnings exit as an unverified fatal failure.
 - [`../core/INVARIANTS.md`](../core/INVARIANTS.md)
 - [`../archive/INDEX.md`](../archive/INDEX.md) for detailed phase evidence
 - [`../../LOCAL_USAGE.md`](../../LOCAL_USAGE.md) for detailed command examples
-

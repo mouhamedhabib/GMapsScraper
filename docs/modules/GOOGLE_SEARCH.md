@@ -16,8 +16,9 @@ blockers are false-success completion after incomplete discovery, an inherited
 writer lease with no Search heartbeat, and process-local rather than durable
 acceptance budgets. See the canonical
 [`GS-01 audit`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md) for evidence and phased
-remediation. GS-02 now defines the unimplemented remediation architecture and
-stable task sequence. Do not infer Maps capabilities for Search.
+remediation. GS-02 defines the remediation architecture and stable task
+sequence. GS02-IMP-00 freezes the audited P0 defects as offline expected-failure
+contracts without remediating them. Do not infer Maps capabilities for Search.
 
 ## Confirmed implementation surface
 
@@ -78,14 +79,16 @@ profiles, cleanup, and resource implications.
 - Contact enrichment remains a separate CSV workflow rather than authoritative
   registry-linked evidence.
 - Filtering quality and current live Google behavior remain unmeasured.
-- GS-02 design is complete, but no remediation, test change, migration, live
-  request, production operation, or hybrid work is approved. GS02-IMP-00 is the
+- GS02-IMP-00 is complete. No Search remediation, schema migration, live
+  request, production operation, or hybrid work is approved. GS02-IMP-01 is the
   exact next proposed task and awaits operator approval.
 
 ## Relevant tests and documentation
 
 - `tests/test_google_search_discovery.py`
 - `tests/test_search_authoritative_integration.py`
+- `tests/test_gs02_imp00_compatibility.py` (Maps compatibility locks and Search
+  P0 expected-failure contracts)
 - `tests/test_search_email_fallback.py` (downstream fallback, not discovery
   equivalence)
 - [`../audits/GS-01_GOOGLE_SEARCH_AUDIT.md`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md)

@@ -5,8 +5,8 @@
 This Python project discovers companies and jobs through Google Maps and Google
 Search, resolves company/branch identity, and produces reviewable lead artifacts.
 Google Maps is the stabilized production pipeline. Google Search has an audited
-NO-GO status and an unimplemented remediation design. The project does not send
-outreach automatically.
+NO-GO status, a remediation design, and an offline defect/compatibility baseline.
+The project does not send outreach automatically.
 
 ## Mandatory reading order
 
@@ -24,10 +24,11 @@ documents linked above are canonical when they disagree.
 
 ## Current task and navigation
 
-No implementation task is approved. GS-02 remediation design is complete.
-**GS02-IMP-00**, an offline compatibility/defect test baseline, is the exact
-next proposed task and is pending operator approval. Do not begin it merely
-because it appears in the roadmap or design.
+No implementation task is approved. GS-02 remediation design and
+**GS02-IMP-00**, the offline compatibility/defect test baseline, are complete.
+**GS02-IMP-01**, the Search-only query/configuration task, is the exact next
+proposed task and is pending operator approval. Do not begin it merely because
+it appears in the roadmap or design.
 
 - Project facts and boundaries: [`docs/core/PROJECT_CONTEXT.md`](docs/core/PROJECT_CONTEXT.md)
 - Architecture and data flow: [`docs/core/ARCHITECTURE.md`](docs/core/ARCHITECTURE.md)

@@ -37,7 +37,7 @@ linked document.
 ## Planning and workflow
 
 - [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — no active
-  implementation; proposed GS02-IMP-00 awaits approval.
+  implementation; proposed GS02-IMP-01 awaits approval.
 - [`planning/ROADMAP.md`](planning/ROADMAP.md) — ordered project direction.
 - [`planning/GS-02_REMEDIATION_DESIGN.md`](planning/GS-02_REMEDIATION_DESIGN.md)
   — unimplemented Search remediation architecture and stable task sequence.
