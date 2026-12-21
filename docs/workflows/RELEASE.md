@@ -38,8 +38,11 @@ examples in `LOCAL_USAGE.md` and phase preflights do not grant approval.
 
 ## Google Search boundary
 
-No company Search release path is approved by this document. GS-01 must first
-verify current behavior. Do not transfer Maps release assumptions to Search.
+No company Search release path is approved by this document. GS-01 found Search
+NO-GO, and GS-02 only designs a future guarded path. Do not transfer Maps
+release assumptions or browser availability to Search. A future canary requires
+all documented offline gates plus a separate, exact provider authorization and
+operator approval.
 
 ## Rollback and reporting
 
@@ -47,4 +50,3 @@ Rollback/recovery follows the run-specific approved procedure and verified
 backups; do not improvise destructive file replacement. Report exact state,
 artifacts, hashes/verification outcomes, warnings, and remaining risks without
 copying sensitive records into documentation.
-

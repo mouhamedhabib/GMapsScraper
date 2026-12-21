@@ -4,8 +4,10 @@
 
 `company_registry/` is the shared SQLite identity, lifecycle, qualification,
 and registry-derived publication layer. Current source declares schema version
-8. It is stabilized for the guarded Maps path; Search integration requires the
-separate GS-01 audit.
+8. It is stabilized for the guarded Maps path. GS-02 proposes reusing its v8
+lease, query, lifecycle, budget, identity, and publication primitives for
+Search without changing Maps behavior. Proposed v9/v10 additions are designs,
+not implemented schema versions.
 
 ## Core interfaces
 
@@ -50,7 +52,7 @@ Database tests must use temporary copies or temporary new registries.
 - Exact deterministic policy intentionally favors review/false splits over
   unsafe merges in ambiguous cases.
 - SQLite writer concurrency is deliberately bounded; the Maps release path uses
-  one fenced writer.
+  one fenced writer. GS-02 does not assume different run leases make concurrent
+  writers safe and proposes serialized guarded production releases.
 - Registry evidence and qualification do not prove contact permission,
   deliverability, hiring, or market demand.
-

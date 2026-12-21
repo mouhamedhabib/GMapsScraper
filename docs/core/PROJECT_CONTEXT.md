@@ -15,15 +15,15 @@ separate boundaries. The repository does not automatically send outreach.
   durable run/query controls, backup checks, and verified exports. Stabilized
   does not mean defect-free; see the module limitations.
 - **Google Search company discovery:** implemented in legacy, shadow, and
-  opt-in authoritative forms, but its present correctness and parity with Maps
-  have not been comprehensively audited. GS-01 is reserved for that audit.
+  opt-in authoritative forms. GS-01 found it is NO-GO for independent
+  production acceptance; GS-02 documents an unimplemented remediation design.
 - **Company Registry:** shared SQLite identity and evidence layer. Current code
   declares schema version 8; read-only reporting supports historical schema 6/7
   where explicitly implemented.
 - **Job Search:** separate Google Search path with its own SQLite state and
   workflow. It must not be conflated with company discovery.
-- **Next work:** GS-01, pending explicit operator approval. There is no approved
-  implementation task.
+- **Next work:** proposed GS02-IMP-00 offline test baseline, pending explicit
+  operator approval. There is no approved implementation task.
 
 ## Main boundaries
 
@@ -66,4 +66,3 @@ separate boundaries. The repository does not automatically send outreach.
 
 The gitignored `codex.md` and `context/` tree are retained local history, not
 canonical active instructions.
-

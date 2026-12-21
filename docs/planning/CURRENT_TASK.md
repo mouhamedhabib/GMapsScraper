@@ -2,37 +2,30 @@
 
 ## Status
 
-There is **no active implementation or audit**. GS-00 documentation
-restructuring is complete. The exact next task is **GS-01 — Google Search
-Technical Audit**, pending explicit operator approval.
+There is **no active implementation, audit, migration, or live operation**.
+GS-02 Google Search Remediation Architecture Design completed on 2026-12-21.
+Google Search remains **NO-GO** for independent production acceptance.
 
-Do not execute GS-01, implement fixes, launch a browser, or make live requests
-until approved.
+No implementation task is approved. Do not change source/tests/schema, launch a
+browser, make live requests, mutate production, or begin hybrid work without a
+new explicit task.
 
-## GS-01 minimum context after approval
+## Current evidence
 
-Read, in order:
+The [`GS-01 audit`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md) is the canonical
+defect evidence. The
+[`GS-02 design`](GS-02_REMEDIATION_DESIGN.md) is the canonical remediation
+architecture, stable task sequence, browser assessment, acceptance criteria,
+and rollback plan. Core lifecycle remediation reuses schema v8; proposed
+provider/classification and contact evidence require separate explicit v9 and
+v10 migrations.
 
-1. [`../../AGENTS.md`](../../AGENTS.md)
-2. [`../INDEX.md`](../INDEX.md)
-3. this file
-4. [`../modules/GOOGLE_SEARCH.md`](../modules/GOOGLE_SEARCH.md)
-5. only the Search source/tests linked from that module page
+## Proposed next task
 
-## Proposed audit outcome
+**GS02-IMP-00 — Freeze Maps compatibility and Search defect reproductions**,
+pending explicit operator approval. This is test implementation, not production
+activation. Later task IDs remain unapproved and must follow the dependency
+order in the GS-02 design.
 
-Produce an evidence-backed, documentation-only assessment of company Google
-Search discovery covering current entry points and modes, schema-v8 registry
-compatibility, deduplication, budgets/lifecycle/failure semantics, atomic
-outputs/recovery, browser/network safety, tests, documentation drift, and gaps
-relative to Maps. Separate confirmed facts, defects, risks, and unknowns.
-
-GS-01 is audit/planning scope: follow READ → PLAN → APPROVAL before any later
-implementation. Default to offline/read-only inspection. Do not modify source,
-tests, query files, registries, datasets, exports, credentials, or live systems.
-
-## Approval gate
-
-Required operator decision: approve or revise GS-01 scope. Until then, stop at
-the existing documentation baseline.
-
+ADR-01 Phase II remains gated until Search passes independent production
+acceptance. Google Maps remains protected and unchanged.

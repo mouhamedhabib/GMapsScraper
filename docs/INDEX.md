@@ -6,8 +6,8 @@ linked document.
 ## Start here
 
 1. [`../AGENTS.md`](../AGENTS.md) — scope, reading order, and safety rules.
-2. [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — the only active or
-   next-approved-work context.
+2. [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — the active or next
+   work approval context.
 3. One relevant module page below.
 
 ## Core reference
@@ -25,8 +25,8 @@ linked document.
 
 - [`modules/GOOGLE_MAPS.md`](modules/GOOGLE_MAPS.md) — stabilized production
   discovery pipeline and known limitations.
-- [`modules/GOOGLE_SEARCH.md`](modules/GOOGLE_SEARCH.md) — confirmed surface,
-  uncertainties, and GS-01 boundary.
+- [`modules/GOOGLE_SEARCH.md`](modules/GOOGLE_SEARCH.md) — audited status and
+  current acceptance boundary.
 - [`modules/COMPANY_REGISTRY.md`](modules/COMPANY_REGISTRY.md) — shared identity,
   lifecycle, qualification, and publication layer.
 - [`modules/JOB_SEARCH.md`](modules/JOB_SEARCH.md) — job discovery and daily
@@ -37,8 +37,10 @@ linked document.
 ## Planning and workflow
 
 - [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — no active
-  implementation; GS-01 awaits approval.
+  implementation; proposed GS02-IMP-00 awaits approval.
 - [`planning/ROADMAP.md`](planning/ROADMAP.md) — ordered project direction.
+- [`planning/GS-02_REMEDIATION_DESIGN.md`](planning/GS-02_REMEDIATION_DESIGN.md)
+  — unimplemented Search remediation architecture and stable task sequence.
 - [`planning/BACKLOG.md`](planning/BACKLOG.md) — unapproved candidate work.
 - [`planning/DECISIONS.md`](planning/DECISIONS.md) — concise durable decisions.
 - [`workflows/AGENT_WORKFLOW.md`](workflows/AGENT_WORKFLOW.md) — task protocol.
@@ -53,8 +55,9 @@ linked document.
   its relevance, and its original location.
 - [`audits/GS-00_DOCUMENTATION_REPORT.md`](audits/GS-00_DOCUMENTATION_REPORT.md)
   — this restructuring's inventory and validation record.
+- [`audits/GS-01_GOOGLE_SEARCH_AUDIT.md`](audits/GS-01_GOOGLE_SEARCH_AUDIT.md)
+  — current company Search evidence, findings, and NO-GO recommendation.
 
 The root [`../README.md`](../README.md) is the user-facing usage overview.
 [`../LOCAL_USAGE.md`](../LOCAL_USAGE.md) contains detailed Maps release commands
 but must be interpreted through the current release gates above.
-

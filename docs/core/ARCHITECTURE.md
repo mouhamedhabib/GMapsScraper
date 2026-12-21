@@ -30,8 +30,10 @@ defines the target architecture:
   handling.
 
 This is an approved direction, not a claim that every element is implemented or
-accepted. GS-01 and all implementation/hybrid work retain separate approval
-gates.
+accepted. The
+[GS-02 remediation design](../planning/GS-02_REMEDIATION_DESIGN.md) describes
+the unimplemented Search target; every implementation, migration, canary, and
+hybrid task retains a separate approval gate.
 
 ## Maps authoritative lifecycle
 

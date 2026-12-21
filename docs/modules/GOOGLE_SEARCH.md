@@ -10,10 +10,14 @@ There are two distinct Google Search systems:
 2. **Job discovery** in `job_search/discovery.py`, documented separately in
    [`JOB_SEARCH.md`](JOB_SEARCH.md).
 
-Company discovery is implemented, but its present technical correctness,
-operational safety, and parity with stabilized Maps are **not yet confirmed by
-a current end-to-end audit**. GS-01 is the exact next audit, pending approval.
-Do not infer Maps capabilities for Search.
+GS-01 completed an offline technical audit on 2026-12-21. Company discovery is
+implemented but is **NO-GO for independent production acceptance**. Its P0
+blockers are false-success completion after incomplete discovery, an inherited
+writer lease with no Search heartbeat, and process-local rather than durable
+acceptance budgets. See the canonical
+[`GS-01 audit`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md) for evidence and phased
+remediation. GS-02 now defines the unimplemented remediation architecture and
+stable task sequence. Do not infer Maps capabilities for Search.
 
 ## Confirmed implementation surface
 
@@ -38,9 +42,9 @@ These facts establish code presence, not a current production-readiness claim.
 - Module CLI: `python -m utils.google_search_discovery`.
 - Legacy default output: `CSV_FILES/google_search_companies.csv` with company,
   website, source, query, and result-URL evidence.
-- Registry modes accept explicit database/run/export inputs. Exact schema,
-  lifecycle, recovery, budget, and safety behavior must be re-verified in GS-01
-  against current code; older README/Phase 3C.2 examples may be stale.
+- Registry modes accept explicit database/run/export inputs. GS-01 verified
+  their current gaps; the GS-02 target remains unimplemented. Older
+  README/Phase 3C.2 examples may be stale.
 
 ## Dependencies
 
@@ -48,20 +52,35 @@ Selenium/Chrome, Google result pages, URL/domain normalization, legacy known-
 company inputs, optional shared registry integration, and downstream lead
 building. Company Search does not itself establish email availability.
 
-## Known limitations and GS-01 unknowns
+## Verified local browser environment
 
-- Current schema-v8 compatibility and authoritative lifecycle parity are not
-  yet audited.
-- Durable global/per-query budgets, lease fencing, partial semantics, backup
-  verification, and terminal export recovery must not be claimed for Search
-  merely because Maps supports them.
-- Ranking/article/aggregator filtering exists but coverage and false positive/
-  negative behavior need current evaluation.
-- Browser verification, timeout, pagination, checkpoint, and atomicity failure
-  paths require focused review.
-- Tests and docs may reflect earlier schema-v4-era behavior.
-- No live Google request or production data access is authorized for GS-01
-  unless separately approved; the proposed audit is offline/read-only first.
+GS-02 verified without launching a browser:
+
+- installed Chrome and local DEB: `151.0.7922.169-1`;
+- Selenium and undetected-chromedriver binaries: `151.0.7922.138`;
+- Selenium `4.22.0`; undetected-chromedriver `3.5.5`.
+
+Maps uses its existing undetected-chromedriver factory and one long-lived
+driver per worker. Company Search currently uses standard Selenium with
+implicit Selenium Manager resolution and one driver per invocation. The GS-02
+design preserves Maps and proposes explicit reuse of the existing local
+Chrome/driver for isolated Search sessions. Browser availability does not grant
+provider authorization. See the design for paths, compatibility limits,
+profiles, cleanup, and resource implications.
+
+## Current acceptance boundary
+
+- Search reaches the schema-v8 shared resolver and cross-source identity logic,
+  but does not meet the durable query, budget, lease, outcome, publication, or
+  release contract required for production.
+- Search inherits Maps-specific finalization; this is not source-specific
+  verified Search publication and must not be used to claim Maps parity.
+- Contact enrichment remains a separate CSV workflow rather than authoritative
+  registry-linked evidence.
+- Filtering quality and current live Google behavior remain unmeasured.
+- GS-02 design is complete, but no remediation, test change, migration, live
+  request, production operation, or hybrid work is approved. GS02-IMP-00 is the
+  exact next proposed task and awaits operator approval.
 
 ## Relevant tests and documentation
 
@@ -69,7 +88,10 @@ building. Company Search does not itself establish email availability.
 - `tests/test_search_authoritative_integration.py`
 - `tests/test_search_email_fallback.py` (downstream fallback, not discovery
   equivalence)
+- [`../audits/GS-01_GOOGLE_SEARCH_AUDIT.md`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md)
+  (current findings, evidence, and recommendation)
+- [`../planning/GS-02_REMEDIATION_DESIGN.md`](../planning/GS-02_REMEDIATION_DESIGN.md)
+  (unimplemented target architecture and stable task sequence)
 - [`../../company_registry/PHASE_3C2.md`](../../company_registry/PHASE_3C2.md)
   (historical evidence)
 - [`../planning/CURRENT_TASK.md`](../planning/CURRENT_TASK.md)
-

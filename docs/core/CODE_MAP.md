@@ -35,9 +35,8 @@ numbers.
   `test_company_registry_query_budget.py`, and
   `test_company_registry_query_observability.py`.
 - Company Search: `test_google_search_discovery.py` and
-  `test_search_authoritative_integration.py`; GS-01 must inventory all relevant
-  indirect coverage before drawing conclusions.
+  `test_search_authoritative_integration.py`; the GS-02 design specifies the
+  missing lifecycle, authorization, publication, and browser test layers.
 - Registry: files beginning `tests/test_company_registry_` plus source-specific
   integration tests.
 - Job Search: `tests/test_job_search.py` and focused `job_search` feature tests.
-

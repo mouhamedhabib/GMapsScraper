@@ -4,8 +4,9 @@
 
 This Python project discovers companies and jobs through Google Maps and Google
 Search, resolves company/branch identity, and produces reviewable lead artifacts.
-Google Maps is the stabilized production pipeline. Google Search is the next
-technical-audit target. The project does not send outreach automatically.
+Google Maps is the stabilized production pipeline. Google Search has an audited
+NO-GO status and an unimplemented remediation design. The project does not send
+outreach automatically.
 
 ## Mandatory reading order
 
@@ -23,9 +24,10 @@ documents linked above are canonical when they disagree.
 
 ## Current task and navigation
 
-No implementation task is approved. **GS-01**, a Google Search technical audit,
-is the exact next task and is pending operator approval. Do not begin it merely
-because it appears in the roadmap.
+No implementation task is approved. GS-02 remediation design is complete.
+**GS02-IMP-00**, an offline compatibility/defect test baseline, is the exact
+next proposed task and is pending operator approval. Do not begin it merely
+because it appears in the roadmap or design.
 
 - Project facts and boundaries: [`docs/core/PROJECT_CONTEXT.md`](docs/core/PROJECT_CONTEXT.md)
 - Architecture and data flow: [`docs/core/ARCHITECTURE.md`](docs/core/ARCHITECTURE.md)
