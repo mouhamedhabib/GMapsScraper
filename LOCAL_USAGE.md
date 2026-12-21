@@ -1,7 +1,12 @@
 # Local Google Maps release
 
+> This is a detailed command reference, not standing authorization to run Maps.
+> Read [the release gates](docs/workflows/RELEASE.md),
+> [the Maps module status](docs/modules/GOOGLE_MAPS.md), and the current task
+> before operating.
+
 This workflow runs Google Maps in authoritative mode against the independent
-schema-v6 registry. It does not use the protected production or shadow
+schema-v8 registry. It does not use the protected production or shadow
 database. Run one Maps writer at a time.
 
 ## Environment setup
@@ -38,7 +43,7 @@ python local_release.py backup
 
 The command writes a new timestamped `.db` and `.verification.json` under
 `data/local_registry/backups/`. It never overwrites a prior backup. A valid
-backup must reopen as schema 6, return `ok` from `integrity_check`, have zero
+backup must reopen as schema 8, return `ok` from `integrity_check`, have zero
 foreign-key violations, and record its SHA-256. Any failure returns exit code 1.
 
 Every `run` and `resume` also performs this verified backup before Maps starts.
@@ -148,9 +153,9 @@ SQLite registry with plain `cp`, and never delete a WAL/SHM file to make a copy.
 - `protected production/shadow registry`: use the default independent local
   registry; do not pass `data/company_registry.db` or
   `data/company_registry_shadow.db`.
-- `schema is ... requires schema 6`, integrity failure, or foreign-key
+- `schema is ... requires schema 8`, integrity failure, or foreign-key
   violations: Maps was not launched. Preserve the error and use the last
-  verified schema-v6 backup; do not migrate the protected databases.
+  verified schema-v8 backup; do not migrate the protected databases.
 - `Fresh run ID already exists`: choose a new ID, or use `resume` only for the
   intended interrupted run.
 - `configuration does not match`: resume with exactly the original query list,

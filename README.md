@@ -2,6 +2,10 @@
 
 GMapsScraper is a multi-threaded Python command-line tool that collects business data from Google Maps without requiring a Google Maps API key. It can also visit business websites to find email addresses and social links, export results as CSV, Excel, or JSON, and turn raw CSV output into deduplicated lead lists for review.
 
+> **Developer/agent documentation:** start with [AGENTS.md](AGENTS.md) and the
+> [documentation index](docs/INDEX.md). Historical phase reports are retained
+> for evidence but are not the current operational source of truth.
+
 > This project is based on [GMapsScraper](https://github.com/Anonym0usWork1221/GMapsScraper) by Abdul Moez and has been modified and further developed to improve website contact extraction and turn raw Google Maps results into deduplicated, review-ready lead datasets.
 
 ## Features
@@ -106,7 +110,7 @@ python3 maps.py -q queries.txt -l 15 -o ./CSV_FILES -of CSV --incremental
 | `--known-companies-dir` | Historical CSV directory for incremental identity checks | `./CSV_FILES` |
 | `--allow-empty-known-companies` | Explicitly permit an empty incremental baseline | off |
 | `--discovery-mode` | `legacy`, `shadow`, `authoritative-canary`, or `authoritative` | `legacy` |
-| `--registry-database` | Existing schema-v4 registry required by authoritative modes | none |
+| `--registry-database` | Existing schema-v8 registry required by Maps authoritative modes | none |
 | `--registry-run-id` | New durable run ID; existing IDs are rejected in Phase 3C.1 | generated |
 | `--authoritative-export-dir` | Isolated SQLite-derived NEW-company exports | `data/authoritative_maps` |
 | `-of`, `--output-format` | `CSV`, `EXCEL`, or `JSON` | `CSV` |
@@ -285,7 +289,7 @@ Google Search discovery does not extract email addresses. Search-only records
 therefore remain in `leads_master.csv` and do not enter `leads_ready.csv` until
 a future, separate process obtains and validates an email address.
 
-Google Search also supports opt-in SQLite-authoritative modes while preserving
+Google Search also exposes opt-in SQLite-authoritative modes while preserving
 the legacy default and `--company-registry-shadow` compatibility:
 
 ```bash
@@ -297,7 +301,10 @@ python3 -m utils.google_search_discovery \
   --authoritative-export-dir /tmp/gmaps-search-authoritative
 ```
 
-The selected database must be an existing non-production schema-v4 registry.
+The Search CLI currently describes the selected database as an existing
+non-production schema-v4 registry. This older contract has not yet been
+reconciled with the schema-v8 Maps/registry baseline; treat it as unverified
+until the pending GS-01 technical audit.
 Authoritative Search bypasses legacy CSV identity decisions and writes only the
 isolated SQLite-derived export. Maps and Search resolve through the same company
 registry, but separate processes have separate run budgets; reusing a run ID is

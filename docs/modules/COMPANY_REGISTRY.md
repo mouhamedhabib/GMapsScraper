@@ -1,0 +1,56 @@
+# Company Registry module
+
+## Purpose and status
+
+`company_registry/` is the shared SQLite identity, lifecycle, qualification,
+and registry-derived publication layer. Current source declares schema version
+8. It is stabilized for the guarded Maps path; Search integration requires the
+separate GS-01 audit.
+
+## Core interfaces
+
+- Models: `models.py` (`IdentityObservation`, `Resolution`, classifications).
+- Schema/lifecycle: `schema.py`, `storage.py`, `run_lifecycle.py`, `run_lease.py`.
+- Resolution: `normalization.py`, `resolver.py`, `repository.py`, `service.py`.
+- Source adapters: `maps_authoritative.py`, `search_authoritative.py`,
+  `discovery_adapter.py`.
+- Qualification: `qualification.py` and immutable assessments.
+- Publication: `exports.py`, `export_recovery.py`, `unified_export.py`.
+- Read-only reporting: `email_reporting.py`, `query_observability.py`,
+  `partial_inspection.py`.
+- Historical ingestion: `historical_import.py`.
+
+See [`../core/DATA_CONTRACTS.md`](../core/DATA_CONTRACTS.md) for the canonical
+contract and [`../core/CODE_MAP.md`](../core/CODE_MAP.md) for symbols.
+
+## Dependencies and consumers
+
+Maps and company Search may write through source-specific authoritative
+sessions. Local release, qualification/export tools, unified export, and
+reporting consume registry state. Legacy CSV readers remain separate consumers.
+External consumers outside this repository are not assumed compatible.
+
+## Operational commands
+
+`python -m company_registry.storage` exposes explicit initialization/migration.
+Specialized modules expose reporting/export CLIs. These commands can mutate or
+publish state and require task-specific approval and caller-selected isolated
+paths. Runtime code must use validating open functions, not implicit migration.
+
+## Tests
+
+Registry tests are primarily `tests/test_company_registry_*.py` plus Maps/Search
+authoritative integration, terminal recovery, and partial-inspection tests.
+Database tests must use temporary copies or temporary new registries.
+
+## Known limitations
+
+- Historical schemas expose only the read-only compatibility explicitly coded;
+  unavailable historical counters must remain unavailable.
+- Exact deterministic policy intentionally favors review/false splits over
+  unsafe merges in ambiguous cases.
+- SQLite writer concurrency is deliberately bounded; the Maps release path uses
+  one fenced writer.
+- Registry evidence and qualification do not prove contact permission,
+  deliverability, hiring, or market demand.
+

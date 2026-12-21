@@ -1,0 +1,69 @@
+# Data contracts
+
+## Identity and provenance
+
+- A company may own many branches. Company and branch identities are stored and
+  evaluated separately.
+- Source-system/source-key/payload evidence identifies an observation; a later
+  run may make a new decision about the same durable observation.
+- Exact normalized evidence drives deterministic resolution. Shared domain
+  evidence alone is insufficient to merge companies.
+- Historical `LEGACY_UNKNOWN` origin and unknown first-seen values remain
+  historical facts, not values to backfill speculatively.
+
+## Registry lifecycle
+
+- `company_registry/schema.py::SCHEMA_VERSION` is currently `8`.
+- Creation and migration are explicit operations. Runtime open validates an
+  existing database and never silently upgrades it.
+- Foreign keys and bounded SQLite waiting are required. Decision/entity/budget
+  changes that belong together share an immediate transaction.
+- A Maps run has one fenced writer lease. Only the owner may write decisions or
+  lifecycle changes.
+
+## Decisions and budgets
+
+- Only a newly committed, non-review `NEW/CREATE_COMPANY` decision consumes the
+  durable global NEW budget and, when configured, its query budget.
+- KNOWN, UPDATED, duplicates, ambiguous/quarantined, and review-only outcomes
+  do not consume NEW capacity.
+- Ordered query index is durable query identity for authoritative Maps runs.
+- Same-run retries are idempotent; later runs re-evaluate current evidence.
+
+## Terminal states
+
+- `SUCCESS` means required artifacts verified against committed SQLite state.
+- `PARTIAL`, `FAILED`, and `INTERRUPTED` are not aliases for success.
+- A target-achieved `PARTIAL` with verified exports and recoverable query
+  failures is reported as completion with warnings; compatibility exit status
+  remains non-zero.
+- `SUCCESS`, `PARTIAL`, and `FAILED` are not resumed. Only an explicitly
+  eligible `INTERRUPTED` run may resume with exact stored configuration. A
+  `PARTIAL` continuation uses a new approved run ID, explicit query subset, and
+  independently approved budgets.
+
+## Export contracts
+
+- Preview output cannot authorize publication.
+- Required Maps discovery/employment/mission outputs are derived from committed
+  SQLite decisions/assessments, staged safely, and committed by manifests.
+- A manifest carries the information needed to validate hashes, row counts,
+  provenance/order, policy, and projection consistency.
+- Recovery never overwrites a differing historical dataset. Terminal recovery
+  uses an explicit separate destination and preserves database terminal state.
+- Unified exports deduplicate by authoritative `company_id`, not display name.
+
+## Qualification
+
+- Qualification assessments are immutable and policy-versioned.
+- Employment and mission relevance/eligibility are independent.
+- `ELIGIBLE`, `REVIEW`, and `EXCLUDED` are readiness classifications, not proof
+  of hiring, active demand, contact ownership, consent, or deliverability.
+- Review queues and email coverage reports do not promote evidence or alter
+  identity and qualification outcomes.
+
+## Sensitive data
+
+Documentation may name schemas, fields, paths, and aggregate evidence. It must
+not copy credentials, full company datasets, private contact data, registry
+contents, or raw production logs.

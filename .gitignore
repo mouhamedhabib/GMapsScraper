@@ -211,6 +211,8 @@ Thumbs.db
 *.prof
 core
 core.*
+!/docs/core/
+!/docs/core/*.md
 
 # Local credentials and environment-specific secret files
 .env.*

@@ -1,0 +1,43 @@
+# Code map
+
+Use this map to narrow inspection. Symbol names are preferred over fragile line
+numbers.
+
+| Area | Primary paths | Important interfaces |
+| --- | --- | --- |
+| Maps CLI | `maps.py` | `run_maps_discovery()`, `GMapsScraper`, `main()` |
+| Maps browser collection | `utils/google_maps_scraper.py` | `GoogleMaps`, `MapsReadiness`, `MapsQueryState` |
+| Maps worker coordination | `utils/threading_controller.py` | `FastSearchAlgo` |
+| Controlled local release | `local_release.py` | `execute_release()`, `create_verified_backup()`, `verify_sqlite_backup()`, `build_maps_command()` |
+| Maps authoritative session | `company_registry/maps_authoritative.py` | `AuthoritativeMapsSession`, `recover_finalizing_run()`, `verify_finalized_run()` |
+| Terminal inspection | `company_registry/partial_inspection.py` | `inspect_terminal_run()` and CLI entry point |
+| Terminal export recovery | `company_registry/export_recovery.py` | `recover_terminal_run_exports()` |
+| Company Search | `utils/google_search_discovery.py` | `discover_companies()`, `run_search_discovery()`, `main()` |
+| Search registry adapter | `company_registry/search_authoritative.py` | `search_observation()`, `AuthoritativeSearchSession` |
+| Registry schema/storage | `company_registry/schema.py`, `storage.py` | `SCHEMA_VERSION`, `open_registry()`, `open_registry_readonly()`, explicit `initialize_registry()`/`migrate_registry()` |
+| Registry resolution | `company_registry/models.py`, `normalization.py`, `resolver.py`, `repository.py`, `service.py` | `IdentityObservation`, `Resolution`, `RegistryService` |
+| Lifecycle/leases | `company_registry/run_lifecycle.py`, `run_lease.py` | guarded transitions and writer fencing |
+| Maps qualification | `company_registry/qualification.py` | `QualificationPolicy`, `assess_maps_company()`, `assess_run()` |
+| Required exports | `company_registry/exports.py` | `export_new_companies()`, `export_qualified_leads()`, `verify_run_exports()` |
+| Review/reporting | `company_registry/email_reporting.py`, `query_observability.py`, `unified_export.py` | read-only report/export builders and CLIs |
+| Job discovery | `job_search/discovery.py`, `storage.py`, `schema.py` | `discover_jobs()`, `main()` |
+| Daily job workflow | `job_search/daily_workflow.py` | `run_workflow()`, `build_report()`, `main()` |
+| Lead preparation | `utils/build_leads.py`, `company_enrichment.py`, `finalize_enrichment.py` | CLI entry points; CSV boundary |
+| Outreach preparation | `utils/build_outreach.py`, `utils/build_outreach_queue.py` | file preparation only |
+
+## Focused test navigation
+
+- Maps lifecycle/release: `tests/test_maps_authoritative_integration.py`,
+  `test_local_release.py`, `test_maps_runtime_controls.py`,
+  `test_terminal_export_recovery.py`, `test_partial_run_inspection.py`.
+- Maps data/safety: `test_maps_result_collection.py`,
+  `test_maps_website_navigation_safety.py`, `test_maps_geography_validation.py`,
+  `test_company_registry_query_budget.py`, and
+  `test_company_registry_query_observability.py`.
+- Company Search: `test_google_search_discovery.py` and
+  `test_search_authoritative_integration.py`; GS-01 must inventory all relevant
+  indirect coverage before drawing conclusions.
+- Registry: files beginning `tests/test_company_registry_` plus source-specific
+  integration tests.
+- Job Search: `tests/test_job_search.py` and focused `job_search` feature tests.
+
