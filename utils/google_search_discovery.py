@@ -39,6 +39,7 @@ from company_registry.discovery_adapter import (
     RegistryUnavailableError,
     parse_discovery_mode,
 )
+from company_registry.normalization import canonical_json
 from company_registry.search_authoritative import (
     AuthoritativeSearchSession,
     DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
@@ -51,6 +52,13 @@ from utils.search_run_config import (
     CompanySearchQueryPlan,
     build_search_run_configuration,
     load_company_search_query_plan,
+)
+from utils.search_query_outcomes import (
+    SearchDiscoveryIncompleteError,
+    SearchDiscoveryResult,
+    SearchQueryOutcome,
+    SearchQueryResult,
+    classify_query_exception,
 )
 
 try:
@@ -470,6 +478,7 @@ def read_current_search_results(
     except TimeoutException:
         if verbose:
             print("[-] No organic result entries appeared before the timeout")
+        raise
     blocked_marker = blocked_search_page(driver)
     if blocked_marker:
         return [], blocked_marker
@@ -513,6 +522,17 @@ def has_next_search_page(driver):
         ))
     except Exception:
         return False
+
+
+def search_result_identity(row: dict) -> str:
+    """Return stable in-run result identity; v8 stores only its SHA-256."""
+    url = row.get("source_url") or row.get("website")
+    if str(url or "").strip():
+        return f"url:{str(url).strip()}"
+    return "result:" + canonical_json({
+        "name": row.get("company_name") or row.get("title") or row.get("name") or "",
+        "source_query": row.get("source_query") or "",
+    })
 
 
 def wait_for_manual_verification(
@@ -612,10 +632,12 @@ def discover_companies(
         "new": 0, "updated": 0, "branch": 0, "ambiguous": 0,
         "quarantined": 0, "limit": 0,
     }
+    query_results: list[SearchQueryResult] = []
     if not queries or limit == 0:
         if not authoritative:
             atomic_write_discoveries(output_path, discoveries)
-        return discoveries
+            return discoveries
+        return SearchDiscoveryResult(discoveries, tuple(query_results))
     if authoritative:
         acceptance_budget = acceptance_budget or RunAcceptanceBudget(limit)
 
@@ -636,9 +658,13 @@ def discover_companies(
         for query_index, query in enumerate(queries):
             if authoritative:
                 authoritative_session.assert_heartbeat_healthy()
+                authoritative_session.start_query(query_index)
             if verbose:
                 print(f"[+] Searching: {query}")
             propagating_failure = False
+            query_outcome = None
+            query_error_type = None
+            durable_result_identities: set[str] = set()
             try:
                 query_stats = {
                     "inspected": 0, "known": 0, "same_run": 0, "new": 0,
@@ -672,6 +698,8 @@ def discover_companies(
                                 "[!] Google verification detected; manual verification "
                                 "requires --windowed. Saved progress and stopped safely."
                             )
+                            if authoritative:
+                                query_outcome = SearchQueryOutcome.VERIFICATION_ABORTED
                             should_stop_all = True
                             break
                         rows, should_stop = wait_for_manual_verification(
@@ -683,10 +711,17 @@ def discover_companies(
                             ),
                         )
                         if should_stop:
+                            if authoritative:
+                                query_outcome = SearchQueryOutcome.CONSENT_ABORTED
                             should_stop_all = True
                             break
 
                     if authoritative:
+                        page_identities = [search_result_identity(row) for row in rows]
+                        authoritative_session.record_discovered_results(
+                            query_index, page_identities,
+                        )
+                        durable_result_identities.update(page_identities)
                         if not rows:
                             if has_next_search_page(driver):
                                 page_start += 10
@@ -696,11 +731,23 @@ def discover_companies(
                             if query_stats["inspected"] >= inspection_limit:
                                 break
                             query_stats["inspected"] += 1
+                            result_identity = search_result_identity(row)
+                            authoritative_session.record_result_outcome(
+                                query_index, result_identity, inspected=True,
+                            )
                             observation = search_observation(
                                 row, query=query, observed_at=discovery_timestamp(),
                             )
                             outcome = authoritative_session.resolve(
-                                observation, acceptance_budget,
+                                observation,
+                                acceptance_budget,
+                                query_index=query_index,
+                            )
+                            authoritative_session.record_result_outcome(
+                                query_index,
+                                result_identity,
+                                inspected=True,
+                                outcome=outcome.outcome,
                             )
                             query_stats[outcome.outcome] += 1
                             if outcome.outcome == "new":
@@ -806,21 +853,74 @@ def discover_companies(
                         print(f"Already known skipped: {query_stats['known']}")
                         print(f"Same-run duplicates skipped: {query_stats['same_run']}")
                         print(f"New companies added: {query_stats['new']}")
+                if authoritative:
+                    if query_outcome is None:
+                        query_outcome = (
+                            SearchQueryOutcome.COMPLETED
+                            if durable_result_identities
+                            else SearchQueryOutcome.NO_RESULTS
+                        )
+                    authoritative_session.finish_query(
+                        query_index, query_outcome.value,
+                    )
+                    query_results.append(SearchQueryResult(
+                        query_index=query_index,
+                        query_text=query,
+                        outcome=query_outcome,
+                        results_discovered=len(durable_result_identities),
+                        results_inspected=query_stats["inspected"],
+                        new_companies=query_stats["new"],
+                        error_type=query_error_type,
+                    ))
                 if should_stop_all:
                     break
                 if verbose:
                     print(f"[+] Stored {len(discoveries)} unique company domains")
             except RegistryUnavailableError:
                 propagating_failure = True
+                if authoritative:
+                    try:
+                        authoritative_session.finish_query(
+                            query_index, SearchQueryOutcome.FAILED.value,
+                        )
+                    except BaseException:
+                        pass
                 raise
             except Exception as error:
-                print(f"[-] Query failed ({query}): {type(error).__name__}: {error}")
-            except BaseException:
+                if not authoritative:
+                    print(f"[-] Query failed ({query}): {type(error).__name__}: {error}")
+                else:
+                    query_outcome = classify_query_exception(error)
+                    query_error_type = type(error).__name__
+                    authoritative_session.finish_query(
+                        query_index, query_outcome.value,
+                    )
+                    query_results.append(SearchQueryResult(
+                        query_index=query_index,
+                        query_text=query,
+                        outcome=query_outcome,
+                        results_discovered=len(durable_result_identities),
+                        results_inspected=query_stats["inspected"],
+                        new_companies=query_stats["new"],
+                        error_type=query_error_type,
+                    ))
+                    should_stop_all = True
+            except BaseException as error:
                 propagating_failure = True
+                if authoritative:
+                    query_outcome = classify_query_exception(error)
+                    try:
+                        authoritative_session.finish_query(
+                            query_index, query_outcome.value,
+                        )
+                    except BaseException:
+                        pass
                 raise
             finally:
                 if authoritative and not propagating_failure:
                     authoritative_session.assert_heartbeat_healthy()
+            if authoritative and should_stop_all:
+                break
             if query_index + 1 < len(queries) and delay:
                 sleep(delay)
     finally:
@@ -836,6 +936,8 @@ def discover_companies(
         print(f"Known duplicates skipped: {overall['known']}")
         print(f"Same-run duplicates skipped: {overall['same_run']}")
         print(f"New companies added: {overall['new']}")
+    if authoritative:
+        return SearchDiscoveryResult(discoveries, tuple(query_results))
     return discoveries
 
 
@@ -881,6 +983,7 @@ def run_search_discovery(
             mode=mode,
             run_id=registry_run_id,
             run_configuration_hash=configuration.configuration_sha256,
+            queries=configuration.query_plan.queries,
         )
     else:
         from company_registry.shadow import open_shadow_observer
@@ -893,17 +996,28 @@ def run_search_discovery(
     try:
         if session is not None:
             session.start_heartbeat()
-        discoveries = discover_companies(
+        discovery_result = discover_companies(
             shadow_observer=shadow,
             authoritative_session=session,
             **discovery_options,
         )
+        if session is not None:
+            if not isinstance(discovery_result, SearchDiscoveryResult):
+                raise RuntimeError("Authoritative Search returned an untyped result")
+            if discovery_result.has_incomplete_query:
+                raise SearchDiscoveryIncompleteError(discovery_result)
+            discoveries = discovery_result.discoveries
+            query_results = discovery_result.query_results
+        else:
+            discoveries = discovery_result
+            query_results = ()
         export = session.complete() if session is not None else None
         return {
             "discoveries": discoveries,
             "authoritative_export": export,
             "run_configuration": configuration.canonical_payload,
             "run_configuration_hash": configuration.configuration_sha256,
+            "query_results": query_results,
         }
     except BaseException:
         if session is not None:

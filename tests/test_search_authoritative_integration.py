@@ -32,6 +32,7 @@ from utils.run_acceptance_budget import RunAcceptanceBudget
 
 STAMP = "2026-10-09T12:00:00+00:00"
 SEARCH_CONFIG_HASH = "a" * 64
+SEARCH_QUERIES = ("software Tunis", "software Sousse")
 
 
 class Driver:
@@ -84,6 +85,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         return AuthoritativeSearchSession(
             self.database, self.exports, run_id=run_id,
             run_configuration_hash=SEARCH_CONFIG_HASH,
+            queries=SEARCH_QUERIES,
         )
 
     def maps_session(self, run_id="maps-run"):
@@ -290,6 +292,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         with self.assertRaises(RegistryUnavailableError):
             AuthoritativeSearchSession(
                 old, self.exports, run_configuration_hash=SEARCH_CONFIG_HASH,
+                queries=SEARCH_QUERIES,
             )
 
         maps = self.maps_session("shared-run-id")
@@ -297,6 +300,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             AuthoritativeSearchSession(
                 self.database, self.exports, run_id=maps.run_id,
                 run_configuration_hash=SEARCH_CONFIG_HASH,
+                queries=SEARCH_QUERIES,
             )
         maps.fail()
 
@@ -319,6 +323,10 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         self.assertEqual(self.scalar(
             "SELECT status FROM discovery_runs WHERE run_id='interrupted'"
         ), "FAILED")
+        self.assertEqual(self.scalar(
+            "SELECT query_status FROM discovery_run_queries "
+            "WHERE run_id='interrupted' AND query_index=0"
+        ), "INTERRUPTED")
 
         session = self.search_session("export-failure")
         session.resolve(self.search_observation(), RunAcceptanceBudget(1))
@@ -352,6 +360,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             self.exports,
             run_id="fake-clock-heartbeat",
             run_configuration_hash=SEARCH_CONFIG_HASH,
+            queries=SEARCH_QUERIES,
             lease_seconds=120,
             now_provider=lambda: next(ticks),
         )
@@ -377,6 +386,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             self.exports,
             run_id="heartbeat-failure",
             run_configuration_hash=SEARCH_CONFIG_HASH,
+            queries=SEARCH_QUERIES,
             heartbeat_interval_seconds=0.01,
         )
         attempted = Event()

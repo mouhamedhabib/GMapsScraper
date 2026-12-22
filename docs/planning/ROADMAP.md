@@ -9,11 +9,12 @@
 | 5 | GS02-IMP-00 compatibility/defect test baseline | Complete | Maps contracts frozen and GS-01 P0 defects reproduced offline |
 | 6 | GS02-IMP-01 Search query/configuration contract | Complete | Separate Search default/parser and exact configuration model pass focused offline tests |
 | 7 | GS02-IMP-02 Search-owned coordinator | Complete | Search no longer inherits Maps session behavior; exact configuration, v8 lease/lifecycle composition, heartbeat, and cleanup pass offline tests |
-| 8 | GS02-IMP-03 query ledger and result telemetry | Pending operator approval | Wire v8 query attempts/results and typed query outcomes without changing terminal-status policy |
-| 9 | Google Search remediation tasks GS02-IMP-04 through -13 | Unapproved | Small tasks pass their documented dependencies and offline acceptance criteria |
-| 10 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
-| 11 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
-| 12 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
+| 8 | GS02-IMP-03 query ledger and result telemetry | Complete | v8 query attempts, unique result telemetry, query-linked decisions, and typed outcomes pass offline tests |
+| 9 | GS02-IMP-04 truthful run outcomes and exit semantics | Pending operator approval | Derive terminal run status and live-mode exits from durable query/budget evidence |
+| 10 | Google Search remediation tasks GS02-IMP-05 through -13 | Unapproved | Small tasks pass their documented dependencies and offline acceptance criteria |
+| 11 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
+| 12 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
+| 13 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
 
 Google Maps remains the stabilized production baseline while Search is
 investigated. Batch 03 Maps operation is a separate operator workflow with its

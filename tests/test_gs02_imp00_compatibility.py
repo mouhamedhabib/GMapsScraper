@@ -18,6 +18,7 @@ from local_release import build_maps_command
 from utils.google_maps_scraper import GoogleMaps
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
+from utils.search_query_outcomes import SearchDiscoveryIncompleteError
 
 
 STAMP = "2026-12-21T12:00:00+00:00"
@@ -177,13 +178,13 @@ class SearchP0DefectReproductions(TestCase):
             driver_factory=lambda windowed=False: _OfflineDriver(),
         )
 
-    @expectedFailure
     def test_p0_blocked_search_cannot_finalize_success(self):
         with patch(
             "utils.google_search_discovery.search_query",
             return_value=([], "verification-required"),
         ):
-            self.run_search("search-blocked-reproduction")
+            with self.assertRaises(SearchDiscoveryIncompleteError):
+                self.run_search("search-blocked-reproduction")
 
         self.assertNotEqual(self.status("search-blocked-reproduction"), "SUCCESS")
 

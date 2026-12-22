@@ -7,7 +7,8 @@ Search, resolves company/branch identity, and produces reviewable lead artifacts
 Google Maps is the stabilized production pipeline. Google Search has an audited
 NO-GO status, a remediation design, an offline defect/compatibility baseline,
 an exact query/configuration model, and a Search-owned schema-v8 coordinator.
-The project does not send outreach automatically.
+Its durable Search query ledger and typed query outcomes are also wired. The
+project does not send outreach automatically.
 
 ## Mandatory reading order
 
@@ -26,10 +27,10 @@ documents linked above are canonical when they disagree.
 ## Current task and navigation
 
 No implementation task is approved. GS-02 remediation design and
-**GS02-IMP-00** through **GS02-IMP-02** are complete. **GS02-IMP-03**, the
-durable Search query-ledger/result-telemetry task, is the exact next proposed
-task and is pending operator approval. Do not begin it merely because it appears
-in the roadmap or design.
+**GS02-IMP-00** through **GS02-IMP-03** are complete. **GS02-IMP-04**, the
+truthful Search run-outcome and live-exit-semantics task, is the exact next
+proposed task and is pending operator approval. Do not begin it merely because
+it appears in the roadmap or design.
 
 - Project facts and boundaries: [`docs/core/PROJECT_CONTEXT.md`](docs/core/PROJECT_CONTEXT.md)
 - Architecture and data flow: [`docs/core/ARCHITECTURE.md`](docs/core/ARCHITECTURE.md)

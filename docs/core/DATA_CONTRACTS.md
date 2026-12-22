@@ -18,8 +18,8 @@
   existing database and never silently upgrades it.
 - Foreign keys and bounded SQLite waiting are required. Decision/entity/budget
   changes that belong together share an immediate transaction.
-- A Maps run has one fenced writer lease. Only the owner may write decisions or
-  lifecycle changes.
+- An authoritative source run has one fenced writer lease. Only the owner may
+  write decisions, query telemetry, or lifecycle changes.
 
 ## Decisions and budgets
 
@@ -27,7 +27,8 @@
   durable global NEW budget and, when configured, its query budget.
 - KNOWN, UPDATED, duplicates, ambiguous/quarantined, and review-only outcomes
   do not consume NEW capacity.
-- Ordered query index is durable query identity for authoritative Maps runs.
+- Ordered query index is durable query identity for authoritative Maps and
+  company Search runs.
 - Same-run retries are idempotent; later runs re-evaluate current evidence.
 
 ## Terminal states

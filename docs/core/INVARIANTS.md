@@ -16,8 +16,8 @@ preserve these rules.
    automatic new-company exports or outreach.
 8. SQLite is authoritative for registry decisions and budgets; published files
    must be verifiable projections.
-9. A Maps writer lease is exclusive and fenced. Resume/recovery must validate
-   owner, configuration, and lifecycle state.
+9. An authoritative source writer lease is exclusive and fenced.
+   Resume/recovery must validate owner, configuration, and lifecycle state.
 10. Global and per-query NEW budgets count only qualifying newly committed
     decisions and cannot be reconstructed from process memory.
 11. Qualification never rewrites identity. Employment and mission decisions

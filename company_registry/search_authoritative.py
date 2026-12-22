@@ -35,6 +35,12 @@ from company_registry.qualification import (
     assess_run,
     qualification_policy,
 )
+from company_registry.query_observability import (
+    finish_query_attempt,
+    record_discovered_results,
+    record_result_outcome,
+    start_query_attempt,
+)
 from company_registry.run_lifecycle import transition_run
 from company_registry.run_lease import heartbeat_run_lease, release_run_lease
 from company_registry.service import (
@@ -159,6 +165,7 @@ class AuthoritativeSearchSession:
         export_directory: str | Path = DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
         *,
         run_configuration_hash: str,
+        queries: tuple[str, ...] | list[str],
         mode: str | DiscoveryMode = DiscoveryMode.AUTHORITATIVE_CANARY,
         run_id: str | None = None,
         lease_seconds: int = 120,
@@ -181,6 +188,11 @@ class AuthoritativeSearchSession:
             )
         ):
             raise ValueError("run_configuration_hash must be a lowercase SHA-256 digest")
+        normalized_queries = tuple(str(query).strip() for query in queries)
+        if not normalized_queries or any(not query for query in normalized_queries):
+            raise ValueError("queries must contain at least one non-empty query")
+        if normalized_queries != tuple(queries):
+            raise ValueError("queries must already use the exact normalized IMP-01 text")
 
         self.mode = parsed_mode
         self.database, self.export_directory = validate_search_authoritative_paths(
@@ -190,6 +202,7 @@ class AuthoritativeSearchSession:
         )
         self.run_id = run_id or f"search-{uuid4()}"
         self.run_configuration_hash = run_configuration_hash
+        self.queries = normalized_queries
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.lease_owner = lease_owner or f"search-writer-{uuid4()}"
@@ -240,6 +253,16 @@ class AuthoritativeSearchSession:
                         now,
                         now,
                     ),
+                )
+                connection.executemany(
+                    """INSERT INTO discovery_run_queries
+                       (run_id, query_index, query_text, committed_new_count,
+                        created_at, updated_at)
+                       VALUES (?, ?, ?, 0, ?, ?)""",
+                    [
+                        (self.run_id, index, query, now, now)
+                        for index, query in enumerate(self.queries)
+                    ],
                 )
                 connection.commit()
             except BaseException:
@@ -332,8 +355,90 @@ class AuthoritativeSearchSession:
             lease_owner=self.lease_owner,
         )
 
+    def query_status_snapshot(self) -> dict[int, str]:
+        """Return the Search query ledger without mutating coordinator state."""
+        connection = open_registry(self.database)
+        try:
+            return {
+                int(row["query_index"]): str(row["query_status"])
+                for row in connection.execute(
+                    "SELECT query_index, query_status "
+                    "FROM discovery_run_queries WHERE run_id=? "
+                    "ORDER BY query_index",
+                    (self.run_id,),
+                )
+            }
+        finally:
+            connection.close()
+
+    def start_query(self, query_index: int) -> None:
+        try:
+            start_query_attempt(
+                self.database, self.run_id, query_index, self.lease_owner,
+            )
+        except Exception as error:
+            raise RegistryUnavailableError(
+                f"Durable Search query start failed: {type(error).__name__}: {error}"
+            ) from error
+
+    def finish_query(self, query_index: int, status: str) -> None:
+        try:
+            finish_query_attempt(
+                self.database, self.run_id, query_index, status, self.lease_owner,
+            )
+        except Exception as error:
+            raise RegistryUnavailableError(
+                f"Durable Search query finish failed: {type(error).__name__}: {error}"
+            ) from error
+
+    def record_discovered_results(
+        self, query_index: int, result_identities: list[str],
+    ) -> None:
+        try:
+            record_discovered_results(
+                self.database,
+                self.run_id,
+                query_index,
+                result_identities,
+                self.lease_owner,
+            )
+        except Exception as error:
+            raise RegistryUnavailableError(
+                "Durable Search result discovery failed: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+
+    def record_result_outcome(
+        self,
+        query_index: int,
+        result_identity: str,
+        *,
+        inspected: bool = False,
+        outcome: str | None = None,
+        rejection_reason: str | None = None,
+    ) -> None:
+        try:
+            record_result_outcome(
+                self.database,
+                self.run_id,
+                query_index,
+                result_identity,
+                self.lease_owner,
+                inspected=inspected,
+                outcome=outcome,
+                rejection_reason=rejection_reason,
+            )
+        except Exception as error:
+            raise RegistryUnavailableError(
+                f"Durable Search result outcome failed: {type(error).__name__}: {error}"
+            ) from error
+
     def resolve(
-        self, observation: IdentityObservation, budget,
+        self,
+        observation: IdentityObservation,
+        budget,
+        *,
+        query_index: int | None = None,
     ) -> SearchAuthoritativeOutcome:
         """Preserve current Search resolution until durable budgets land in IMP-05."""
         self.assert_heartbeat_healthy()
@@ -347,7 +452,10 @@ class AuthoritativeSearchSession:
             return SearchAuthoritativeOutcome("limit", preview)
         try:
             decision = self.adapter.commit(
-                self.run_id, observation, lease_owner=self.lease_owner,
+                self.run_id,
+                observation,
+                lease_owner=self.lease_owner,
+                query_index=query_index,
             )
         except (NewCompanyBudgetExhausted, QueryNewCompanyBudgetExhausted):
             if reservation is not None:

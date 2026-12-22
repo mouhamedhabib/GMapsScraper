@@ -4,7 +4,7 @@
 
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
-on 2026-12-21; GS02-IMP-01 and GS02-IMP-02 completed on 2026-12-22. Google
+on 2026-12-21; GS02-IMP-01 through GS02-IMP-03 completed on 2026-12-22. Google
 Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
@@ -51,11 +51,22 @@ expected failures owned by later tasks. Focused Search and Maps compatibility
 validation ran 125 tests successfully with those two expected failures. No
 schema, dependency, browser, production, or Maps application change occurred.
 
+GS02-IMP-03 creates the exact ordered Search query ledger atomically with a
+fresh run and reuses schema-v8 attempt, unique-result, result-outcome, and
+query-decision-link primitives. Authoritative discovery now returns typed query
+results for successful, empty, blocked, consent-aborted, timed-out, network-
+interrupted, failed, and interrupted attempts. Known incomplete discovery is
+durable and raises before publication, so the blocked false-success IMP-00
+contract now passes. Focused Search, registry-observability, and Maps
+compatibility validation ran 141 tests successfully with only the non-durable-
+budget contract remaining an expected failure. No schema, dependency, browser,
+production, or Maps application change occurred.
+
 ## Proposed next task
 
-**GS02-IMP-03 — Wire the schema-v8 Search query ledger, result telemetry, and
-typed query outcomes**, pending explicit operator approval. Later task IDs
-remain unapproved and must follow the dependency order in the GS-02 design.
+**GS02-IMP-04 — Implement truthful Search run-outcome derivation and live-mode
+exit semantics**, pending explicit operator approval. Later task IDs remain
+unapproved and must follow the dependency order in the GS-02 design.
 
 ADR-01 Phase II remains gated until Search passes independent production
 acceptance. Google Maps remains protected and unchanged.
