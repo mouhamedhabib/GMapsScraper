@@ -4,16 +4,18 @@
 
 `company_registry/` is the shared SQLite identity, lifecycle, qualification,
 and registry-derived publication layer. Current source declares schema version
-8. It is stabilized for the guarded Maps path. GS02-IMP-02 now composes its v8
+9 while retaining writable schema-v8 compatibility for Maps. It is stabilized
+for the guarded Maps path. GS02-IMP-02 composes its v8-compatible
 lease, lifecycle, and identity primitives in the independent Search coordinator.
 GS02-IMP-03 also reuses its v8 query ledger, result telemetry, and query-decision
 links. GS02-IMP-04 derives and applies Search terminal states from that durable
 evidence through the existing fenced lifecycle. GS02-IMP-05 makes the existing
 v8 global/per-query budget transaction the sole Search acceptance authority.
 GS02-IMP-06 composes exact interrupted-run resume with a Search-only atomic
-orphan reconciler while preserving Maps resume defaults. Search-specific
-publication remains a later task. Proposed v9/v10 additions are designs, not
-implemented schema versions.
+orphan reconciler while preserving Maps resume defaults. GS02-IMP-07 adds v9
+immutable Search metadata and result-classification tables, append-only
+authorization events, and transactional recording hooks. Search-specific
+publication remains a later task; proposed v10 contact additions remain design.
 
 ## Core interfaces
 
@@ -21,7 +23,7 @@ implemented schema versions.
 - Schema/lifecycle: `schema.py`, `storage.py`, `run_lifecycle.py`, `run_lease.py`.
 - Resolution: `normalization.py`, `resolver.py`, `repository.py`, `service.py`.
 - Source adapters: `maps_authoritative.py`, `search_authoritative.py`,
-  `search_run_recovery.py`, `discovery_adapter.py`.
+  `search_run_recovery.py`, `search_run_metadata.py`, `discovery_adapter.py`.
 - Qualification: `qualification.py` and immutable assessments.
 - Publication: `exports.py`, `export_recovery.py`, `unified_export.py`.
 - Read-only reporting: `email_reporting.py`, `query_observability.py`,
@@ -55,6 +57,8 @@ Database tests must use temporary copies or temporary new registries.
 
 - Historical schemas expose only the read-only compatibility explicitly coded;
   unavailable historical counters must remain unavailable.
+- Maps may continue writable operation on validated schema v8. Search
+  authorization metadata is v9-only, and runtime never migrates either schema.
 - Exact deterministic policy intentionally favors review/false splits over
   unsafe merges in ambiguous cases.
 - SQLite writer concurrency is deliberately bounded; the Maps release path uses

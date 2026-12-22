@@ -42,6 +42,10 @@ from company_registry.query_observability import (
     start_query_attempt,
 )
 from company_registry.run_lifecycle import transition_run
+from company_registry.search_run_metadata import (
+    append_search_authorization_event,
+    record_search_start_evidence,
+)
 from company_registry.run_lease import (
     RecoveryCheckpoint,
     acquire_resume_lease,
@@ -57,6 +61,7 @@ from company_registry.service import (
     get_run_budget_snapshot,
 )
 from company_registry.shadow import DEFAULT_SHADOW_DATABASE
+from utils.provider_authorization import ValidatedProviderAuthorization
 from company_registry.storage import DEFAULT_DATABASE, open_registry
 from utils.search_query_outcomes import (
     SearchRunOutcome,
@@ -199,6 +204,8 @@ class AuthoritativeSearchSession:
         heartbeat_interval_seconds: float = 40.0,
         lease_owner: str | None = None,
         now_provider: Callable[[], datetime] | None = None,
+        run_configuration: dict[str, object] | None = None,
+        provider_authorization: ValidatedProviderAuthorization | None = None,
     ) -> None:
         if run_id is not None and resume_run_id is not None:
             raise ValueError("run_id and resume_run_id are mutually exclusive")
@@ -236,6 +243,18 @@ class AuthoritativeSearchSession:
         self.is_resume = resume_run_id is not None
         self.run_id = resume_run_id or run_id or f"search-{uuid4()}"
         self.run_configuration_hash = run_configuration_hash
+        self.run_configuration = run_configuration
+        self.provider_authorization = provider_authorization
+        if provider_authorization is not None:
+            expected_event = "RESUME" if self.is_resume else "START"
+            if provider_authorization.event_type != expected_event:
+                raise ValueError(
+                    f"{expected_event} authorization is required for this Search session"
+                )
+            if provider_authorization.run_id != self.run_id:
+                raise ValueError("provider authorization run ID mismatch")
+            if run_configuration is None:
+                raise ValueError("authorized Search requires canonical run configuration")
         self.queries = normalized_queries
         self.new_company_limit = new_company_limit
         self.max_new_per_query = max_new_per_query
@@ -275,6 +294,27 @@ class AuthoritativeSearchSession:
             eligible_query_statuses=SEARCH_RESUMABLE_QUERY_STATES,
             lease_seconds=self.lease_seconds,
             now=self._now(),
+            transaction_hook=self._authorize_resume,
+        )
+
+    def _authorize_resume(self, connection, recorded_at: str) -> None:
+        has_metadata = (
+            connection.execute("PRAGMA user_version").fetchone()[0] >= 9
+            and connection.execute(
+                "SELECT 1 FROM discovery_run_metadata WHERE run_id=?", (self.run_id,),
+            ).fetchone() is not None
+        )
+        if not has_metadata:
+            return
+        if self.provider_authorization is None:
+            raise RuntimeError(
+                "schema-v9 Search resume requires a RESUME authorization"
+            )
+        append_search_authorization_event(
+            connection,
+            run_id=self.run_id,
+            authorization=self.provider_authorization,
+            recorded_at=recorded_at,
         )
 
     def _create_run(self) -> None:
@@ -322,6 +362,15 @@ class AuthoritativeSearchSession:
                         for index, query in enumerate(self.queries)
                     ],
                 )
+                if self.provider_authorization is not None:
+                    record_search_start_evidence(
+                        connection,
+                        run_id=self.run_id,
+                        configuration=self.run_configuration,
+                        configuration_hash=self.run_configuration_hash,
+                        authorization=self.provider_authorization,
+                        recorded_at=now,
+                    )
                 connection.commit()
             except BaseException:
                 if connection.in_transaction:

@@ -20,6 +20,7 @@ from company_registry.service import RegistryService
 from company_registry.storage import initialize_registry, open_registry
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
+from tests.search_authorization_support import write_search_authorization
 
 
 STAMP = "2026-12-22T18:00:00+00:00"
@@ -126,6 +127,10 @@ class SearchTransactionalBudgetTests(TestCase):
                 max_new_per_query=1,
                 incremental=True,
                 delay=0,
+                provider_authorization_document=write_search_authorization(
+                    self.root, query_file=query_file, run_id="runtime-limits",
+                    limit=3, max_new_per_query=1, incremental=True, delay=0,
+                ),
                 driver_factory=lambda windowed=False: OfflineDriver(),
             )
 

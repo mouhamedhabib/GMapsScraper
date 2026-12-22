@@ -32,6 +32,9 @@ EXPECTED_TABLES = {
     "discovery_run_queries",
     "discovery_run_query_decisions",
     "discovery_run_query_results",
+    "discovery_run_metadata",
+    "discovery_run_authorizations",
+    "discovery_result_classifications",
 }
 
 EXPECTED_COLUMNS = {
@@ -108,9 +111,25 @@ EXPECTED_COLUMNS = {
         "duplicate_observed", "rejected_observed", "rejection_reason",
         "first_discovered_at", "last_observed_at",
     },
+    "discovery_run_metadata": {
+        "run_id", "source_system", "provider", "operation",
+        "configuration_json", "configuration_hash", "classifier_version",
+        "created_at",
+    },
+    "discovery_run_authorizations": {
+        "authorization_event_id", "run_id", "event_type", "authorization_id",
+        "document_hash", "scope_hash", "approval_reference",
+        "policy_reference", "issued_at", "expires_at", "recorded_at",
+    },
+    "discovery_result_classifications": {
+        "classification_id", "run_id", "query_index", "result_key",
+        "classifier_version", "decision", "reason_codes_json", "evidence_json",
+        "evidence_hash", "classified_at",
+    },
 }
 
-READONLY_COMPATIBLE_SCHEMA_VERSIONS = {6, 7, SCHEMA_VERSION}
+WRITABLE_COMPATIBLE_SCHEMA_VERSIONS = {8, SCHEMA_VERSION}
+READONLY_COMPATIBLE_SCHEMA_VERSIONS = {6, 7, 8, SCHEMA_VERSION}
 
 
 IDENTITY_NAMESPACE = UUID("9d77a853-c493-52c7-9f61-b36d0a5ce2b0")
@@ -233,6 +252,14 @@ def _validate_schema(
 ) -> None:
     expected_tables = set(EXPECTED_TABLES)
     expected_columns = {name: set(columns) for name, columns in EXPECTED_COLUMNS.items()}
+    if schema_version < 9:
+        for table in (
+            "discovery_run_metadata",
+            "discovery_run_authorizations",
+            "discovery_result_classifications",
+        ):
+            expected_tables.remove(table)
+            expected_columns.pop(table)
     if schema_version < 8:
         expected_tables.remove("discovery_run_query_decisions")
         expected_tables.remove("discovery_run_query_results")
@@ -364,7 +391,7 @@ def open_registry(
     *,
     timing_callback: RegistryTimingCallback | None = None,
 ) -> sqlite3.Connection:
-    """Open an existing current-version registry without creating or migrating."""
+    """Open an existing writable-compatible registry without creating/migrating."""
     _report_registry_timing(timing_callback, "connection_opening", "started")
     started = monotonic()
     try:
@@ -388,13 +415,14 @@ def open_registry(
     started = monotonic()
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != SCHEMA_VERSION:
+        if version not in WRITABLE_COMPATIBLE_SCHEMA_VERSIONS:
             raise RuntimeError(
                 f"Unsupported company registry schema version {version}; "
-                f"runtime requires version {SCHEMA_VERSION}. Run the explicit "
+                "writable access requires a compatible version in "
+                f"{sorted(WRITABLE_COMPATIBLE_SCHEMA_VERSIONS)}. Run the explicit "
                 "registry migration command first."
             )
-        _validate_schema(connection)
+        _validate_schema(connection, schema_version=version)
     except BaseException as error:
         _report_registry_timing(
             timing_callback,

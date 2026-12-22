@@ -4,7 +4,7 @@
 
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
-on 2026-12-21; GS02-IMP-01 through GS02-IMP-06 completed on 2026-12-22. Google
+on 2026-12-21; GS02-IMP-01 through GS02-IMP-07 completed on 2026-12-22. Google
 Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
@@ -18,8 +18,8 @@ defect evidence. The
 [`GS-02 design`](GS-02_REMEDIATION_DESIGN.md) is the canonical remediation
 architecture, stable task sequence, browser assessment, acceptance criteria,
 and rollback plan. Core lifecycle remediation reuses schema v8; proposed
-provider/classification and contact evidence require separate explicit v9 and
-v10 migrations.
+provider/classification evidence uses explicit schema v9; contact evidence
+requires a later explicit v10 migration.
 
 GS02-IMP-00 added the isolated offline baseline in
 `tests/test_gs02_imp00_compatibility.py`. Its three Maps browser/release/export
@@ -97,10 +97,25 @@ exact reconciliation is idempotent. Focused Search/Registry/Maps validation ran
 82 tests successfully. The full offline suite passed 988 tests. No schema,
 dependency, browser, production, or Maps application change occurred.
 
+GS02-IMP-07 adds the explicit schema-v9 migration for immutable Search run
+metadata, append-only START/RESUME/RECOVER authorization events, and bounded
+result-classification evidence. Authoritative company Search now requires an
+exact, unexpired operator authorization JSON before registry/session or browser
+construction; provider, operation, run, query/configuration digests, mode,
+budgets, page scope, classifier, URL family, and manual-verification scope are
+matched fail closed. Fresh and resumed audit evidence is recorded in the same
+transaction as run creation or lease acquisition; recovery can append its own
+event. Runtime opening remains compatible with schema v8 so Maps does not
+require a production migration, while authorized Search requires v9 evidence.
+Focused Search/Registry validation passed 92 tests; focused Maps/release
+compatibility validation passed 92 tests; the full offline suite passed 993
+tests. No production migration, browser, network, dependency, publication,
+commit, or push occurred.
+
 ## Proposed next task
 
-**GS02-IMP-07 — Add schema-v9 metadata/authorization/classification tables and
-the provider authorization gate**, pending explicit operator
+**GS02-IMP-08 — Add Search browser configuration, explicit local driver
+resolution, lifecycle wrapper, and readiness preflight**, pending explicit operator
 approval. Later task IDs remain unapproved and must follow the dependency order
 in the GS-02 design.
 

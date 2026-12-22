@@ -6,10 +6,11 @@ This Python project discovers companies and jobs through Google Maps and Google
 Search, resolves company/branch identity, and produces reviewable lead artifacts.
 Google Maps is the stabilized production pipeline. Google Search has an audited
 NO-GO status, a remediation design, an offline defect/compatibility baseline,
-an exact query/configuration model, and a Search-owned schema-v8 coordinator.
+an exact query/configuration model, and a Search-owned coordinator.
 Its durable Search query ledger, typed outcomes, transactional budgets,
-eligible resume, and orphan reconciliation are also wired. The project does
-not send outreach automatically.
+eligible resume, orphan reconciliation, schema-v9 audit evidence, and
+fail-closed provider authorization gate are also wired. The project does not
+send outreach automatically.
 
 ## Mandatory reading order
 
@@ -28,8 +29,8 @@ documents linked above are canonical when they disagree.
 ## Current task and navigation
 
 No implementation task is approved. GS-02 remediation design and
-**GS02-IMP-00** through **GS02-IMP-06** are complete. **GS02-IMP-07**, the
-schema-v9 metadata and provider-authorization task, is the exact next
+**GS02-IMP-00** through **GS02-IMP-07** are complete. **GS02-IMP-08**, the
+Search browser configuration/readiness task, is the exact next
 proposed task and is pending operator approval. Do not begin it merely because
 it appears in the roadmap or design.
 

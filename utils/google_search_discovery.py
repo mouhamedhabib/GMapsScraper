@@ -61,6 +61,7 @@ from utils.search_query_outcomes import (
     SearchTerminationReason,
     classify_query_exception,
 )
+from utils.provider_authorization import validate_provider_authorization_document
 
 try:
     from utils.build_leads import clean_value, website_domain
@@ -1000,6 +1001,7 @@ def run_search_discovery(
     registry_database=None,
     registry_run_id=None,
     registry_resume_run_id=None,
+    provider_authorization_document=None,
     authoritative_export_directory=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
     shadow_database=DEFAULT_SHADOW_DATABASE,
     shadow_report_directory=DEFAULT_REPORT_DIRECTORY,
@@ -1035,6 +1037,18 @@ def run_search_discovery(
     session = None
     shadow = None
     if mode.is_authoritative:
+        effective_run_id = registry_resume_run_id or registry_run_id
+        if not effective_run_id:
+            raise ValueError(
+                "authorized Search requires an explicit --registry-run-id or "
+                "--registry-resume-run-id"
+            )
+        authorization = validate_provider_authorization_document(
+            provider_authorization_document,
+            configuration=configuration,
+            run_id=effective_run_id,
+            event_type=("RESUME" if registry_resume_run_id else "START"),
+        )
         session = AuthoritativeSearchSession(
             registry_database,
             authoritative_export_directory,
@@ -1045,6 +1059,8 @@ def run_search_discovery(
             queries=configuration.query_plan.queries,
             new_company_limit=configuration.new_company_limit,
             max_new_per_query=configuration.max_new_per_query,
+            run_configuration=configuration.canonical_payload,
+            provider_authorization=authorization,
         )
     else:
         from company_registry.shadow import open_shadow_observer
@@ -1146,6 +1162,10 @@ def parse_arguments():
         help="Explicit eligible INTERRUPTED Search run ID to resume",
     )
     parser.add_argument(
+        "--provider-authorization", type=Path,
+        help="Operator-approved exact-scope Google Search authorization JSON",
+    )
+    parser.add_argument(
         "--authoritative-export-dir", type=Path,
         default=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
         help="Isolated directory for SQLite-derived authoritative exports",
@@ -1180,6 +1200,15 @@ def parse_arguments():
     arguments.discovery_mode = parse_discovery_mode(selected)
     if arguments.discovery_mode.is_authoritative and not arguments.registry_database:
         parser.error("authoritative modes require --registry-database")
+    if arguments.discovery_mode.is_authoritative and not arguments.provider_authorization:
+        parser.error("authoritative modes require --provider-authorization")
+    if arguments.discovery_mode.is_authoritative and not (
+        arguments.registry_run_id or arguments.registry_resume_run_id
+    ):
+        parser.error(
+            "authoritative modes require an explicit --registry-run-id or "
+            "--registry-resume-run-id"
+        )
     if arguments.registry_run_id and arguments.registry_resume_run_id:
         parser.error(
             "--registry-run-id and --registry-resume-run-id are mutually exclusive"
@@ -1197,6 +1226,9 @@ def main():
             registry_run_id=arguments.registry_run_id,
             registry_resume_run_id=getattr(
                 arguments, "registry_resume_run_id", None,
+            ),
+            provider_authorization_document=getattr(
+                arguments, "provider_authorization", None,
             ),
             authoritative_export_directory=arguments.authoritative_export_dir,
             shadow_database=arguments.shadow_database,

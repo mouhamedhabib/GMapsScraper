@@ -106,6 +106,7 @@ def acquire_resume_lease(
     expected_queries: Sequence[str] | None = None,
     eligible_statuses: Collection[str] = ("RUNNING", "INTERRUPTED"),
     eligible_query_statuses: Collection[str] | None = None,
+    transaction_hook: Callable[[object, str], None] | None = None,
 ) -> RecoveryCheckpoint:
     """Validate an explicit resume and atomically acquire/take over its lease."""
     if not owner.strip():
@@ -184,6 +185,8 @@ def acquire_resume_lease(
         )
         if cursor.rowcount != 1:
             raise RunResumeError(f"Run {run_id!r} changed state during resume")
+        if transaction_hook is not None:
+            transaction_hook(connection, now_text)
         checkpoint_row = connection.execute(
             """SELECT decision_id, created_at
                  FROM discovery_run_decisions

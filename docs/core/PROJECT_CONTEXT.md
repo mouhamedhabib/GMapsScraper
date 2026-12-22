@@ -23,13 +23,14 @@ separate boundaries. The repository does not automatically send outreach.
   IMP-03 adds the durable query/result ledger and typed query outcomes; IMP-04
   derives truthful terminal run states and non-zero incomplete/failure exits;
   IMP-05 makes schema-v8 global/per-query budgets authoritative; IMP-06 adds
-  eligible exact-configuration resume and atomic orphan reconciliation.
+  eligible exact-configuration resume and atomic orphan reconciliation;
+  IMP-07 adds schema-v9 audit evidence and the provider authorization gate.
 - **Company Registry:** shared SQLite identity and evidence layer. Current code
-  declares schema version 8; read-only reporting supports historical schema 6/7
-  where explicitly implemented.
+  declares schema version 9, keeps schema 8 writable-compatible for Maps, and
+  supports historical schema 6/7 read-only where explicitly implemented.
 - **Job Search:** separate Google Search path with its own SQLite state and
   workflow. It must not be conflated with company discovery.
-- **Next work:** proposed GS02-IMP-07 schema-v9 metadata and provider authorization,
+- **Next work:** proposed GS02-IMP-08 Search browser configuration/readiness,
   pending explicit operator approval. There is no approved implementation task.
 
 ## Main boundaries

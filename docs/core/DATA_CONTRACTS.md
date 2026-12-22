@@ -13,13 +13,19 @@
 
 ## Registry lifecycle
 
-- `company_registry/schema.py::SCHEMA_VERSION` is currently `8`.
+- `company_registry/schema.py::SCHEMA_VERSION` is currently `9`. Writable
+  schema-v8 compatibility remains for Maps; authorized Search requires v9.
 - Creation and migration are explicit operations. Runtime open validates an
   existing database and never silently upgrades it.
 - Foreign keys and bounded SQLite waiting are required. Decision/entity/budget
   changes that belong together share an immediate transaction.
 - An authoritative source run has one fenced writer lease. Only the owner may
   write decisions, query telemetry, or lifecycle changes.
+- Search v9 stores one immutable non-secret configuration/metadata row,
+  append-only START/RESUME/RECOVER authorization events, and immutable bounded
+  classification evidence linked to a durable query result. Authorization
+  documents remain protected external artifacts; only IDs, scope digests, and
+  approval/policy references are persisted.
 
 ## Decisions and budgets
 

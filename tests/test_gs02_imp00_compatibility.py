@@ -18,6 +18,7 @@ from local_release import build_maps_command
 from utils.google_maps_scraper import GoogleMaps
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
+from tests.search_authorization_support import write_search_authorization
 from utils.search_query_outcomes import SearchDiscoveryIncompleteError
 
 
@@ -175,6 +176,10 @@ class SearchP0DefectReproductions(TestCase):
             output_path=self.root / "legacy-must-not-be-written.csv",
             limit=limit,
             delay=0,
+            provider_authorization_document=write_search_authorization(
+                self.root, query_file=self.query_file, run_id=run_id,
+                limit=limit, delay=0,
+            ),
             driver_factory=lambda windowed=False: _OfflineDriver(),
         )
 

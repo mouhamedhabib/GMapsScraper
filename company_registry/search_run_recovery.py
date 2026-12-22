@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from company_registry.run_lease import ActiveRunLeaseError, RunResumeError
+from company_registry.search_run_metadata import append_search_authorization_event
 from company_registry.storage import open_registry
+from utils.provider_authorization import ValidatedProviderAuthorization
 
 
 FailureInjector = Callable[[str], None]
@@ -75,6 +77,7 @@ def reconcile_orphaned_search_run(
     lease_seconds: int = 120,
     now: datetime | None = None,
     failure_injector: FailureInjector | None = None,
+    provider_authorization: ValidatedProviderAuthorization | None = None,
 ) -> SearchOrphanReconciliation:
     """Reconcile an expired Search ``RUNNING`` run; never continue discovery.
 
@@ -111,6 +114,16 @@ def reconcile_orphaned_search_run(
             expected_max_new_per_query=expected_max_new_per_query,
             expected_queries=expected_queries,
         )
+        has_metadata = (
+            connection.execute("PRAGMA user_version").fetchone()[0] >= 9
+            and connection.execute(
+                "SELECT 1 FROM discovery_run_metadata WHERE run_id=?", (run_id,),
+            ).fetchone() is not None
+        )
+        if has_metadata and provider_authorization is None:
+            raise RunResumeError(
+                "schema-v9 Search reconciliation requires RECOVER authorization"
+            )
         active = bool(
             row["lease_owner"]
             and row["lease_expires_at"]
@@ -121,6 +134,16 @@ def reconcile_orphaned_search_run(
                 f"Run {run_id!r} has an active writer lease"
             )
         if row["status"] == "INTERRUPTED":
+            if provider_authorization is not None:
+                if provider_authorization.event_type != "RECOVER":
+                    raise ValueError(
+                        "RECOVER authorization is required for reconciliation"
+                    )
+                append_search_authorization_event(
+                    connection, run_id=run_id,
+                    authorization=provider_authorization,
+                    recorded_at=now_text,
+                )
             connection.execute(
                 """UPDATE discovery_runs
                       SET lease_owner=NULL, lease_expires_at=NULL,
@@ -170,6 +193,14 @@ def reconcile_orphaned_search_run(
             )
         if failure_injector is not None:
             failure_injector("before_reconciliation_commit")
+        if provider_authorization is not None:
+            if provider_authorization.event_type != "RECOVER":
+                raise ValueError("RECOVER authorization is required for reconciliation")
+            append_search_authorization_event(
+                connection, run_id=run_id,
+                authorization=provider_authorization,
+                recorded_at=now_text,
+            )
         connection.commit()
         return SearchOrphanReconciliation(run_id, False, interrupted)
     except BaseException:

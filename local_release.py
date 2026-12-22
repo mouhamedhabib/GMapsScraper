@@ -19,7 +19,6 @@ from company_registry.export_recovery import (
     ExportRecoveryError,
     recover_terminal_run_exports,
 )
-from company_registry.schema import SCHEMA_VERSION
 from company_registry.qualification import BATCH03_QUALIFICATION_POLICY
 from company_registry.partial_inspection import (
     format_terminal_run_inspection,
@@ -33,7 +32,10 @@ from company_registry.maps_authoritative import (
     normalize_suggested_extensions,
 )
 from company_registry.shadow import DEFAULT_SHADOW_DATABASE
-from company_registry.storage import DEFAULT_DATABASE
+from company_registry.storage import (
+    DEFAULT_DATABASE,
+    WRITABLE_COMPATIBLE_SCHEMA_VERSIONS,
+)
 from utils.display_environment import validate_wslg_display
 from utils.geography import QuerySpecificationError, load_maps_query_specs
 
@@ -71,7 +73,7 @@ def validate_registry_path(path: str | Path) -> Path:
             f"Local release refuses the protected production/shadow registry: {registry}"
         )
     if not registry.is_file():
-        raise LocalReleaseError(f"Local schema-v6 registry does not exist: {registry}")
+        raise LocalReleaseError(f"Local registry does not exist: {registry}")
     return registry
 
 
@@ -87,9 +89,10 @@ def verify_sqlite_backup(path: str | Path) -> dict[str, object]:
         foreign_keys = connection.execute("PRAGMA foreign_key_check").fetchall()
     finally:
         connection.close()
-    if version != SCHEMA_VERSION:
+    if version not in WRITABLE_COMPATIBLE_SCHEMA_VERSIONS:
         raise LocalReleaseError(
-            f"Backup schema is {version}; local release requires schema {SCHEMA_VERSION}"
+            f"Backup schema is {version}; local release requires a compatible "
+            f"schema in {sorted(WRITABLE_COMPATIBLE_SCHEMA_VERSIONS)}"
         )
     if integrity != ["ok"]:
         raise LocalReleaseError(f"Backup integrity verification failed: {integrity}")
@@ -398,7 +401,7 @@ def execute_release(
 def _add_registry_options(parser: ArgumentParser) -> None:
     parser.add_argument(
         "--registry-path", default=str(DEFAULT_LOCAL_REGISTRY),
-        help="Persistent schema-v8 local registry",
+        help="Persistent compatible local registry",
     )
     parser.add_argument(
         "--backup-directory", default=None,

@@ -20,6 +20,7 @@ from utils.search_query_outcomes import (
     SearchQueryOutcome,
     SearchQueryResult,
 )
+from tests.search_authorization_support import write_search_authorization
 
 
 STAMP = "2026-12-22T12:00:00+00:00"
@@ -69,6 +70,11 @@ class SearchQueryLedgerTests(TestCase):
                 output_path=self.root / "legacy.csv",
                 limit=10,
                 delay=0,
+                provider_authorization_document=write_search_authorization(
+                    self.root, query_file=self.queries, run_id=run_id,
+                    limit=10, delay=0,
+                    windowed=options.get("windowed", False),
+                ),
                 driver_factory=lambda windowed=False: OfflineDriver(),
                 **options,
             )

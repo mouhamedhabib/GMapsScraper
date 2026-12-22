@@ -12,8 +12,8 @@ numbers.
 | Maps authoritative session | `company_registry/maps_authoritative.py` | `AuthoritativeMapsSession`, `recover_finalizing_run()`, `verify_finalized_run()` |
 | Terminal inspection | `company_registry/partial_inspection.py` | `inspect_terminal_run()` and CLI entry point |
 | Terminal export recovery | `company_registry/export_recovery.py` | `recover_terminal_run_exports()` |
-| Company Search | `utils/google_search_discovery.py`, `utils/search_run_config.py`, `utils/search_query_outcomes.py` | `load_company_search_query_plan()`, `SearchRunConfiguration`, `SearchQueryOutcome`, `SearchRunOutcome`, `derive_search_run_outcome()`, `discover_companies()`, `run_search_discovery()`, `main()` |
-| Search registry coordinator/recovery | `company_registry/search_authoritative.py`, `search_run_recovery.py` | `search_observation()`, `AuthoritativeSearchSession`, exact interrupted-run resume, durable query/result and budget snapshots, `reconcile_orphaned_search_run()` |
+| Company Search | `utils/google_search_discovery.py`, `utils/search_run_config.py`, `utils/search_query_outcomes.py`, `utils/provider_authorization.py` | exact query/configuration identity, typed outcomes, `validate_provider_authorization_document()`, `discover_companies()`, `run_search_discovery()`, `main()` |
+| Search registry coordinator/recovery | `company_registry/search_authoritative.py`, `search_run_recovery.py`, `search_run_metadata.py` | `AuthoritativeSearchSession`, exact interrupted-run resume, transactional authorization evidence, durable query/result and budget snapshots, `reconcile_orphaned_search_run()` |
 | Registry schema/storage | `company_registry/schema.py`, `storage.py` | `SCHEMA_VERSION`, `open_registry()`, `open_registry_readonly()`, explicit `initialize_registry()`/`migrate_registry()` |
 | Registry resolution | `company_registry/models.py`, `normalization.py`, `resolver.py`, `repository.py`, `service.py` | `IdentityObservation`, `Resolution`, `RegistryService` |
 | Lifecycle/leases | `company_registry/run_lifecycle.py`, `run_lease.py` | guarded transitions and writer fencing |
@@ -36,7 +36,8 @@ numbers.
   `test_company_registry_query_observability.py`.
 - Company Search: `test_search_run_config.py`, `test_search_query_ledger.py`,
   `test_search_run_lifecycle.py`, `test_search_transactional_budget.py`,
-  `test_search_resume_recovery.py`, `test_google_search_discovery.py`, and
+  `test_search_resume_recovery.py`, `test_search_provider_authorization.py`,
+  `test_google_search_discovery.py`, and
   `test_search_authoritative_integration.py`;
   the GS-02 design specifies the remaining outcome, authorization, publication,
   and browser test layers.

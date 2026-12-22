@@ -95,10 +95,10 @@ Official local backup CLI:
   --backup-directory <directory>
 ```
 
-The backup CLI currently verifies against `SCHEMA_VERSION == 8`. It therefore
-works after migration, but **cannot create the required pre-migration v6
-backup**: a v6 invocation fails verification with `requires schema 8` and
-removes the rejected copy. Do not use it for the pre-v8 backup.
+The backup CLI verifies writable-compatible schema versions 8 and 9. It
+therefore works after migration, but **cannot create the required pre-migration
+v6 backup**: a v6 invocation fails compatibility verification and removes the
+rejected copy. Do not use it for the pre-v8 backup.
 
 For the pre-migration v6 snapshot, the repository-supported procedure is
 SQLite's online backup API (`sqlite3.Connection.backup()`), followed by explicit
@@ -230,7 +230,7 @@ Expected: schema 6, integrity `ok`, and all three counts zero.
 
 ## 3. Create and verify the timestamped v6 backup
 
-This is the approved pre-v8 substitute for the currently v8-only backup CLI.
+This is the approved pre-v8 substitute for the v8/v9-compatible backup CLI.
 It writes only new files under `data/local_registry/backups` and never alters
 the source database:
 

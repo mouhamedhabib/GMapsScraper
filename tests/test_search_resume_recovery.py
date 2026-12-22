@@ -23,6 +23,8 @@ from company_registry.storage import initialize_registry, open_registry
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
 from utils.search_run_config import build_search_run_configuration
+from utils.provider_authorization import validate_provider_authorization_document
+from tests.search_authorization_support import write_search_authorization
 
 
 CONFIG_HASH = "c" * 64
@@ -305,7 +307,15 @@ class SearchResumeRecoveryTests(TestCase):
         }
         with patch("utils.google_search_discovery.search_query", side_effect=interrupted):
             with self.assertRaises(KeyboardInterrupt):
-                run_search_discovery(registry_run_id="runtime-resume", **common)
+                run_search_discovery(
+                    registry_run_id="runtime-resume",
+                    provider_authorization_document=write_search_authorization(
+                        self.root, query_file=self.query_file,
+                        run_id="runtime-resume", limit=2,
+                        max_new_per_query=1, delay=0,
+                    ),
+                    **common,
+                )
         self.assertEqual(first_calls, list(QUERIES))
         self.assertEqual(self.row("runtime-resume")["status"], "INTERRUPTED")
 
@@ -323,7 +333,13 @@ class SearchResumeRecoveryTests(TestCase):
             "utils.google_search_discovery.search_query", side_effect=resumed_search,
         ):
             result = run_search_discovery(
-                registry_resume_run_id="runtime-resume", **common,
+                registry_resume_run_id="runtime-resume",
+                provider_authorization_document=write_search_authorization(
+                    self.root, query_file=self.query_file,
+                    run_id="runtime-resume", event_type="RESUME", limit=2,
+                    max_new_per_query=1, delay=0,
+                ),
+                **common,
             )
 
         self.assertEqual(resumed_calls, [QUERIES[1]])
@@ -353,6 +369,16 @@ class SearchResumeRecoveryTests(TestCase):
             queries=QUERIES,
             new_company_limit=1,
             max_new_per_query=1,
+            run_configuration=configuration.canonical_payload,
+            provider_authorization=validate_provider_authorization_document(
+                write_search_authorization(
+                    self.root, query_file=self.query_file,
+                    run_id="zero-capacity", limit=1,
+                    max_new_per_query=1, delay=0,
+                ),
+                configuration=configuration, run_id="zero-capacity",
+                event_type="START",
+            ),
         )
         self.assertEqual(session.resolve(candidate(10), query_index=0).outcome, "new")
         session.fail("INTERRUPTED")
@@ -369,6 +395,11 @@ class SearchResumeRecoveryTests(TestCase):
             max_new_per_query=1,
             delay=0,
             timeout=15,
+            provider_authorization_document=write_search_authorization(
+                self.root, query_file=self.query_file,
+                run_id="zero-capacity", event_type="RESUME", limit=1,
+                max_new_per_query=1, delay=0, timeout=15,
+            ),
             driver_factory=driver_factory,
         )
 

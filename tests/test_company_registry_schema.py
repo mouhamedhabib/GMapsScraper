@@ -56,6 +56,8 @@ class CompanyRegistrySchemaTests(TestCase):
             "discovery_run_decisions", "qualification_assessments",
             "discovery_run_queries",
             "discovery_run_query_decisions", "discovery_run_query_results",
+            "discovery_run_metadata", "discovery_run_authorizations",
+            "discovery_result_classifications",
         })
         self.assertEqual(
             self.connection.execute("PRAGMA user_version").fetchone()[0],

@@ -1,6 +1,6 @@
 """Versioned SQLite schema for persistent company discovery identity."""
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 MIGRATION_1 = """
 CREATE TABLE companies (
@@ -517,6 +517,105 @@ CREATE INDEX idx_discovery_run_query_results_query
     ON discovery_run_query_results(run_id, query_index, detail_inspected, outcome);
 """
 
+MIGRATION_9 = """
+CREATE TABLE discovery_run_metadata (
+    run_id TEXT PRIMARY KEY
+        REFERENCES discovery_runs(run_id) ON DELETE CASCADE,
+    source_system TEXT NOT NULL CHECK (length(trim(source_system)) > 0),
+    provider TEXT NOT NULL CHECK (length(trim(provider)) > 0),
+    operation TEXT NOT NULL CHECK (operation IN (
+        'COMPANY_DISCOVERY', 'WEBSITE_CONTACT_ENRICHMENT',
+        'GOOGLE_EMAIL_FALLBACK'
+    )),
+    configuration_json TEXT NOT NULL
+        CHECK (length(trim(configuration_json)) > 0),
+    configuration_hash TEXT NOT NULL CHECK (length(configuration_hash) = 64),
+    classifier_version TEXT NOT NULL
+        CHECK (length(trim(classifier_version)) > 0),
+    created_at TEXT NOT NULL CHECK (length(trim(created_at)) > 0)
+);
+
+CREATE TABLE discovery_run_authorizations (
+    authorization_event_id TEXT PRIMARY KEY
+        CHECK (length(trim(authorization_event_id)) > 0),
+    run_id TEXT NOT NULL
+        REFERENCES discovery_runs(run_id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL CHECK (event_type IN ('START', 'RESUME', 'RECOVER')),
+    authorization_id TEXT NOT NULL CHECK (length(trim(authorization_id)) > 0),
+    document_hash TEXT NOT NULL CHECK (length(document_hash) = 64),
+    scope_hash TEXT NOT NULL CHECK (length(scope_hash) = 64),
+    approval_reference TEXT NOT NULL
+        CHECK (length(trim(approval_reference)) > 0),
+    policy_reference TEXT NOT NULL CHECK (length(trim(policy_reference)) > 0),
+    issued_at TEXT NOT NULL CHECK (length(trim(issued_at)) > 0),
+    expires_at TEXT NOT NULL CHECK (length(trim(expires_at)) > 0),
+    recorded_at TEXT NOT NULL CHECK (length(trim(recorded_at)) > 0)
+);
+
+CREATE INDEX idx_discovery_run_authorizations_run
+    ON discovery_run_authorizations(run_id, recorded_at);
+
+CREATE TABLE discovery_result_classifications (
+    classification_id TEXT PRIMARY KEY
+        CHECK (length(trim(classification_id)) > 0),
+    run_id TEXT NOT NULL,
+    query_index INTEGER NOT NULL,
+    result_key TEXT NOT NULL CHECK (length(result_key) = 64),
+    classifier_version TEXT NOT NULL
+        CHECK (length(trim(classifier_version)) > 0),
+    decision TEXT NOT NULL CHECK (decision IN ('ACCEPT', 'REVIEW', 'REJECT')),
+    reason_codes_json TEXT NOT NULL
+        CHECK (length(trim(reason_codes_json)) BETWEEN 1 AND 2048),
+    evidence_json TEXT NOT NULL
+        CHECK (length(trim(evidence_json)) BETWEEN 1 AND 4096),
+    evidence_hash TEXT NOT NULL CHECK (length(evidence_hash) = 64),
+    classified_at TEXT NOT NULL CHECK (length(trim(classified_at)) > 0),
+    FOREIGN KEY (run_id, query_index, result_key)
+        REFERENCES discovery_run_query_results(run_id, query_index, result_key)
+        ON DELETE CASCADE,
+    UNIQUE (run_id, query_index, result_key, classifier_version)
+);
+
+CREATE INDEX idx_discovery_result_classifications_query
+    ON discovery_result_classifications(run_id, query_index, decision);
+
+CREATE TRIGGER discovery_run_metadata_immutable_update
+BEFORE UPDATE ON discovery_run_metadata
+BEGIN
+    SELECT RAISE(ABORT, 'discovery_run_metadata is immutable');
+END;
+
+CREATE TRIGGER discovery_run_metadata_immutable_delete
+BEFORE DELETE ON discovery_run_metadata
+BEGIN
+    SELECT RAISE(ABORT, 'discovery_run_metadata is immutable');
+END;
+
+CREATE TRIGGER discovery_run_authorizations_append_only_update
+BEFORE UPDATE ON discovery_run_authorizations
+BEGIN
+    SELECT RAISE(ABORT, 'discovery_run_authorizations is append-only');
+END;
+
+CREATE TRIGGER discovery_run_authorizations_append_only_delete
+BEFORE DELETE ON discovery_run_authorizations
+BEGIN
+    SELECT RAISE(ABORT, 'discovery_run_authorizations is append-only');
+END;
+
+CREATE TRIGGER discovery_result_classifications_immutable_update
+BEFORE UPDATE ON discovery_result_classifications
+BEGIN
+    SELECT RAISE(ABORT, 'discovery_result_classifications is immutable');
+END;
+
+CREATE TRIGGER discovery_result_classifications_immutable_delete
+BEFORE DELETE ON discovery_result_classifications
+BEGIN
+    SELECT RAISE(ABORT, 'discovery_result_classifications is immutable');
+END;
+"""
+
 MIGRATIONS = (
     (1, MIGRATION_1),
     (2, MIGRATION_2),
@@ -526,4 +625,5 @@ MIGRATIONS = (
     (6, MIGRATION_6),
     (7, MIGRATION_7),
     (8, MIGRATION_8),
+    (9, MIGRATION_9),
 )

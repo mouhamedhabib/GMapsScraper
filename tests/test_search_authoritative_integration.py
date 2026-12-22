@@ -28,6 +28,7 @@ from company_registry.run_lifecycle import RunStateTransitionError
 from company_registry.storage import initialize_registry, open_registry
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
+from tests.search_authorization_support import write_search_authorization
 
 
 STAMP = "2026-10-09T12:00:00+00:00"
@@ -119,6 +120,10 @@ class SearchAuthoritativeIntegrationTests(TestCase):
                 output_path=self.legacy_output,
                 limit=2,
                 delay=0,
+                provider_authorization_document=write_search_authorization(
+                    self.root, query_file=self.query, run_id="mocked-search",
+                    limit=2, delay=0,
+                ),
                 driver_factory=lambda windowed=False: Driver(),
             )
 
@@ -263,6 +268,10 @@ class SearchAuthoritativeIntegrationTests(TestCase):
                 output_path=self.legacy_output,
                 limit=1,
                 delay=0,
+                provider_authorization_document=write_search_authorization(
+                    self.root, query_file=self.query, run_id="global-limit",
+                    discovery_mode="authoritative", limit=1, delay=0,
+                ),
                 driver_factory=lambda windowed=False: Driver(),
             )
         self.assertEqual(len(calls), 1)
@@ -281,8 +290,13 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             run_search_discovery(
                 discovery_mode="authoritative",
                 registry_database=self.root / "missing.db",
+                registry_run_id="missing-registry",
                 query_file=self.query,
                 limit=1,
+                provider_authorization_document=write_search_authorization(
+                    self.root, query_file=self.query, run_id="missing-registry",
+                    discovery_mode="authoritative", limit=1,
+                ),
                 driver_factory=driver_factory,
             )
         driver_factory.assert_not_called()
@@ -324,6 +338,10 @@ class SearchAuthoritativeIntegrationTests(TestCase):
                     query_file=self.query,
                     limit=1,
                     delay=0,
+                    provider_authorization_document=write_search_authorization(
+                        self.root, query_file=self.query, run_id="interrupted",
+                        discovery_mode="authoritative", limit=1, delay=0,
+                    ),
                     driver_factory=lambda windowed=False: Driver(),
                 )
         self.assertEqual(self.scalar(

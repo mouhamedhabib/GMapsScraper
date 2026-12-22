@@ -27,7 +27,9 @@ result, and decision-link telemetry. GS02-IMP-04 adds truthful run-outcome
 derivation and non-zero live CLI semantics. GS02-IMP-05 adds transactional
 global/per-query budgets and registry-only authoritative deduplication.
 GS02-IMP-06 adds exact eligible resume and atomic orphan reconciliation. Do
-not infer Maps capabilities for Search.
+not infer Maps capabilities for Search. GS02-IMP-07 adds schema-v9 immutable
+run metadata/classification storage, append-only authorization events, and an
+exact fail-closed provider authorization gate.
 
 ## Confirmed implementation surface
 
@@ -40,11 +42,15 @@ Targeted source inspection confirms:
   raw-file and canonical-list digests, and versioned exact configuration hash.
 - `utils/search_query_outcomes.py` defines typed query/discovery/run contracts,
   durable-evidence run derivation, and fail-closed live exceptions.
+- `utils/provider_authorization.py` validates the versioned exact Search
+  authorization document before authoritative session or browser construction.
 - Its CLI exposes legacy defaults plus registry/shadow/authoritative-related
   options, including an explicit interrupted-run resume ID.
 - `company_registry/search_authoritative.py` defines `search_observation()` and
   an independent `AuthoritativeSearchSession` coordinator that composes shared
   schema-v8 registry, lifecycle, and writer-lease primitives.
+- `company_registry/search_run_metadata.py` transactionally records v9 Search
+  metadata and START/RESUME/RECOVER authorization evidence.
 - `company_registry/PHASE_3C2.md` records an older offline authoritative Search
   contract and shared cross-source resolution evidence.
 - Focused tests include `tests/test_google_search_discovery.py` and
@@ -60,7 +66,8 @@ These facts establish code presence, not a current production-readiness claim.
   query list is seeded or approved by this change, so supply an explicit file.
 - Legacy default output: `CSV_FILES/google_search_companies.csv` with company,
   website, source, query, and result-URL evidence.
-- Registry modes accept explicit database/run/export inputs. GS-01 verified
+- Authoritative registry modes require explicit database, run, export, and
+  operator authorization-document inputs. GS-01 verified
   their current gaps; the GS-02 target remains unimplemented. Older
   README/Phase 3C.2 examples may be stale.
 
@@ -88,7 +95,8 @@ profiles, cleanup, and resource implications.
 
 ## Current acceptance boundary
 
-- Search reaches the schema-v8 shared resolver and cross-source identity logic.
+- Search reaches the schema-v8-compatible shared resolver and cross-source
+  identity logic. Authorized Search runs require schema v9 for audit evidence.
   Fresh and eligible resumed runs own heartbeat start, health checks, fenced
   transitions, and lease release. Resume requires an `INTERRUPTED` row with an
   inactive lease and exact configuration hash, ordered ledger, budgets, and
@@ -97,8 +105,14 @@ profiles, cleanup, and resource implications.
 - Search-only orphan reconciliation validates the same exact state in one
   immediate transaction, protects active writers, converts stale `RUNNING`
   queries and the run to `INTERRUPTED`, releases its recovery token, and is
-  idempotent when repeated. The operation remains programmatic until the
-  separately approved provider-authorization and release gates exist.
+  idempotent when repeated. When supplied, a separate exact RECOVER
+  authorization event is appended transactionally. The operation remains
+  programmatic until the separately approved release gate exists.
+- Missing, expired, mismatched, or overbroad company-discovery authorization
+  fails before run or browser construction. The v9 registry stores canonical
+  non-secret configuration metadata plus authorization ID/scope/document
+  digests and references; it does not authenticate an approver or establish
+  external provider policy.
 - The IMP-01 configuration is validated before Search session/browser creation
   and its exact hash is persisted on the run. Ordered query rows, attempt states,
   unique result keys/outcomes, and query-decision links are now durable.
@@ -119,9 +133,9 @@ profiles, cleanup, and resource implications.
 - Contact enrichment remains a separate CSV workflow rather than authoritative
   registry-linked evidence.
 - Filtering quality and current live Google behavior remain unmeasured.
-- GS02-IMP-00 through GS02-IMP-06 are complete. No later Search remediation,
+- GS02-IMP-00 through GS02-IMP-07 are complete. No later Search remediation,
   schema migration, live request, production operation, or hybrid work is
-  approved. GS02-IMP-07 is the exact next proposed task and awaits operator
+  approved. GS02-IMP-08 is the exact next proposed task and awaits operator
   approval.
 
 ## Relevant tests and documentation
@@ -132,6 +146,7 @@ profiles, cleanup, and resource implications.
 - `tests/test_search_run_lifecycle.py`
 - `tests/test_search_transactional_budget.py`
 - `tests/test_search_resume_recovery.py`
+- `tests/test_search_provider_authorization.py`
 - `tests/test_search_authoritative_integration.py`
 - `tests/test_gs02_imp00_compatibility.py` (Maps compatibility locks and Search
   P0 remediation contracts)

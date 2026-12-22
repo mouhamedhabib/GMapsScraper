@@ -255,7 +255,7 @@ class RegistryConnectionSafetyTests(TestCase):
         connection.commit()
         connection.close()
         before = path.read_bytes()
-        with self.assertRaisesRegex(RuntimeError, "runtime requires version"):
+        with self.assertRaisesRegex(RuntimeError, "writable access requires"):
             open_registry(path)
         self.assertEqual(path.read_bytes(), before)
         migrate_registry(path)

@@ -20,6 +20,7 @@ from utils.search_query_outcomes import (
     SearchTerminationReason,
     derive_search_run_outcome,
 )
+from tests.search_authorization_support import write_search_authorization
 
 
 class OfflineDriver:
@@ -59,6 +60,10 @@ class SearchRunLifecycleTests(TestCase):
                 output_path=self.root / "legacy.csv",
                 limit=limit,
                 delay=0,
+                provider_authorization_document=write_search_authorization(
+                    self.root, query_file=self.queries, run_id=run_id,
+                    limit=limit, delay=0,
+                ),
                 driver_factory=lambda windowed=False: OfflineDriver(),
             )
 

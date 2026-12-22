@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from company_registry.maps_authoritative import AuthoritativeMapsSession, maps_observation
+from company_registry.schema import SCHEMA_VERSION
 from company_registry.storage import initialize_registry
 from utils.run_acceptance_budget import RunAcceptanceBudget
 from local_release import (
@@ -191,7 +192,7 @@ class LocalReleaseTests(TestCase):
                 registry, root / "backups", label="pre-run",
                 now=datetime(2026, 10, 10, tzinfo=timezone.utc),
             )
-            self.assertEqual(result["schema_version"], 8)
+            self.assertEqual(result["schema_version"], SCHEMA_VERSION)
             self.assertEqual(result["integrity_check"], "ok")
             self.assertEqual(result["foreign_key_violations"], 0)
             self.assertEqual(result["path"].stat().st_mode & 0o777, 0o600)
@@ -214,7 +215,7 @@ class LocalReleaseTests(TestCase):
             connection = sqlite3.connect(database)
             connection.execute("PRAGMA user_version=2")
             connection.close()
-            with self.assertRaisesRegex(LocalReleaseError, "requires schema 8"):
+            with self.assertRaisesRegex(LocalReleaseError, "requires a compatible schema"):
                 verify_sqlite_backup(database)
 
     def test_required_backup_failure_prevents_maps_launch(self):

@@ -7,7 +7,7 @@ from unittest import TestCase
 
 from company_registry.maps_authoritative import AuthoritativeMapsSession, maps_observation
 from company_registry.query_observability import build_query_observability_report
-from company_registry.schema import MIGRATIONS
+from company_registry.schema import MIGRATIONS, SCHEMA_VERSION
 from company_registry.storage import initialize_registry, migrate_registry, open_registry
 from utils.run_acceptance_budget import RunAcceptanceBudget
 
@@ -383,7 +383,7 @@ class QueryObservabilityTests(TestCase):
             historical, "historical", self.reports, queries=QUERIES,
         )
 
-        self.assertEqual(first["registry_schema_version"], 8)
+        self.assertEqual(first["registry_schema_version"], SCHEMA_VERSION)
         self.assertEqual(first["query_identity_source"], "caller_supplied_not_persisted")
         for query in first["queries"]:
             for field in (
