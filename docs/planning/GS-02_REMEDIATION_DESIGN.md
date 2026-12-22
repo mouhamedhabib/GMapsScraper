@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-21
 - **Scope:** Design and documentation only
-- **Implementation status:** GS02-IMP-00 test baseline complete; application,
-  schema, operational, and GS02-IMP-01-through-13 changes remain unapproved
+- **Implementation status:** GS02-IMP-00 through -02 complete; schema,
+  operational, and GS02-IMP-03-through-13 changes remain unapproved
 - **Target:** Independent company Google Search production readiness under
   ADR-01 Phase I
 
@@ -723,7 +723,7 @@ authorize the canary.
 
 ## Approval boundary
 
-GS-02 ends with this design. GS02-IMP-00 is complete; no later implementation
-task, schema migration, browser readiness launch, live canary, production
-operation, or hybrid work is approved. The next operator decision is whether to
-approve GS02-IMP-01.
+GS-02 ends with this design. GS02-IMP-00 through -02 are complete; no later
+implementation task, schema migration, browser readiness launch, live canary,
+production operation, or hybrid work is approved. The next operator decision is
+whether to approve GS02-IMP-03.

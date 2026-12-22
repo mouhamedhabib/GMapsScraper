@@ -4,8 +4,8 @@
 
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
-on 2026-12-21. Google Search remains **NO-GO** for independent production
-acceptance.
+on 2026-12-21; GS02-IMP-01 and GS02-IMP-02 completed on 2026-12-22. Google
+Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
 launch a browser, make live requests, mutate production, or begin hybrid work
@@ -30,11 +30,32 @@ the contract explicitly. Focused Search/Maps/release/export validation ran 106
 tests successfully with those three expected failures. No application or schema
 code changed.
 
+GS02-IMP-01 added `utils/search_run_config.py` and focused tests in
+`tests/test_search_run_config.py`. Company Search now has a strict independent
+`search_company_queries.txt` default, normalized ordered query plan, exact raw-
+file/query-list digests, and versioned configuration hash covering current run
+inputs. The model is validated before session/browser construction and exposed
+in the run result. It is intentionally not persisted and does not wire the v8
+query ledger; those are dependent coordinator/ledger tasks. Focused validation
+ran 186 tests successfully with the same three IMP-00 expected failures. No
+schema, dependency, browser, production, or Maps application change occurred.
+
+GS02-IMP-02 replaced Search's inheritance from `AuthoritativeMapsSession` with
+an independent coordinator over schema-v8 storage, resolution, lifecycle, and
+writer-lease primitives. The runtime now supplies and persists the exact IMP-01
+configuration hash, starts the Search heartbeat before discovery, checks health
+around queries and resolution, fences transitions, and releases its lease on
+success and failure paths. The missing-heartbeat IMP-00 reproduction is now a
+passing contract; the false-success and non-durable-budget reproductions remain
+expected failures owned by later tasks. Focused Search and Maps compatibility
+validation ran 125 tests successfully with those two expected failures. No
+schema, dependency, browser, production, or Maps application change occurred.
+
 ## Proposed next task
 
-**GS02-IMP-01 — Add the Search-only query parser/default and exact run-
-configuration model**, pending explicit operator approval. Later task IDs remain
-unapproved and must follow the dependency order in the GS-02 design.
+**GS02-IMP-03 — Wire the schema-v8 Search query ledger, result telemetry, and
+typed query outcomes**, pending explicit operator approval. Later task IDs
+remain unapproved and must follow the dependency order in the GS-02 design.
 
 ADR-01 Phase II remains gated until Search passes independent production
 acceptance. Google Maps remains protected and unchanged.

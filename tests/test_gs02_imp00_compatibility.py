@@ -131,7 +131,7 @@ class MapsCompatibilityLocks(TestCase):
 
 
 class SearchP0DefectReproductions(TestCase):
-    """Desired P0 contracts remain expected failures until their owner tasks."""
+    """Keep unresolved P0 contracts expected and resolved contracts passing."""
 
     def setUp(self) -> None:
         self.temporary = TemporaryDirectory()
@@ -187,7 +187,6 @@ class SearchP0DefectReproductions(TestCase):
 
         self.assertNotEqual(self.status("search-blocked-reproduction"), "SUCCESS")
 
-    @expectedFailure
     def test_p0_search_starts_writer_lease_heartbeat(self):
         with patch(
             "utils.google_search_discovery.search_query",
@@ -202,6 +201,15 @@ class SearchP0DefectReproductions(TestCase):
             self.run_search("search-heartbeat-reproduction")
 
         start_heartbeat.assert_called_once()
+        connection = sqlite3.connect(self.database)
+        try:
+            owner = connection.execute(
+                "SELECT lease_owner FROM discovery_runs WHERE run_id=?",
+                ("search-heartbeat-reproduction",),
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        self.assertIsNone(owner)
 
     @expectedFailure
     def test_p0_search_persists_global_acceptance_budget(self):

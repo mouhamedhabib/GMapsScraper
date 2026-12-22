@@ -17,13 +17,15 @@ separate boundaries. The repository does not automatically send outreach.
 - **Google Search company discovery:** implemented in legacy, shadow, and
   opt-in authoritative forms. GS-01 found it is NO-GO for independent
   production acceptance; GS-02 documents the remediation design and IMP-00
-  freezes the offline compatibility/defect baseline.
+  freezes the offline compatibility/defect baseline. IMP-01 adds the separate
+  query parser/default and exact configuration identity; IMP-02 adds the
+  Search-owned coordinator and writer-lease heartbeat over schema-v8 primitives.
 - **Company Registry:** shared SQLite identity and evidence layer. Current code
   declares schema version 8; read-only reporting supports historical schema 6/7
   where explicitly implemented.
 - **Job Search:** separate Google Search path with its own SQLite state and
   workflow. It must not be conflated with company discovery.
-- **Next work:** proposed GS02-IMP-01 Search query/configuration contract,
+- **Next work:** proposed GS02-IMP-03 durable Search query ledger and telemetry,
   pending explicit operator approval. There is no approved implementation task.
 
 ## Main boundaries

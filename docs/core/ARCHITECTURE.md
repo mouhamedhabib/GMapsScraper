@@ -32,8 +32,8 @@ defines the target architecture:
 This is an approved direction, not a claim that every element is implemented or
 accepted. The
 [GS-02 remediation design](../planning/GS-02_REMEDIATION_DESIGN.md) describes
-the unimplemented Search target; every implementation, migration, canary, and
-hybrid task retains a separate approval gate.
+the remaining Search target; every implementation, migration, canary, and hybrid
+task retains a separate approval gate.
 
 ## Maps authoritative lifecycle
 

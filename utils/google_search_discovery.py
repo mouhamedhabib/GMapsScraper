@@ -7,7 +7,7 @@ Purpose:
     while excluding directories, social networks, job boards, and articles.
 
 Pipeline:
-    google_queries.txt -> google_search_discovery.py
+    search_company_queries.txt -> google_search_discovery.py
                        -> google_search_companies.csv -> build_leads.py
 
 Input:
@@ -46,6 +46,12 @@ from company_registry.search_authoritative import (
 )
 from company_registry.shadow import DEFAULT_REPORT_DIRECTORY, DEFAULT_SHADOW_DATABASE
 from utils.run_acceptance_budget import RunAcceptanceBudget
+from utils.search_run_config import (
+    DEFAULT_COMPANY_SEARCH_QUERY_FILE,
+    CompanySearchQueryPlan,
+    build_search_run_configuration,
+    load_company_search_query_plan,
+)
 
 try:
     from utils.build_leads import clean_value, website_domain
@@ -61,9 +67,9 @@ except ModuleNotFoundError:  # Support direct execution from the utils directory
     from google_search_client import extract_organic_results as extract_raw_organic_results
 
 
-# ``google_queries.txt`` is reserved for the job layer. Company Search remains
-# available and defaults to the same company-oriented input as Maps.
-DEFAULT_QUERY_FILE = Path("./queries.txt")
+# Maps retains ``queries.txt`` and job discovery retains ``google_queries.txt``.
+# Company Search has an independent default under ADR-01 Phase I.
+DEFAULT_QUERY_FILE = DEFAULT_COMPANY_SEARCH_QUERY_FILE
 DEFAULT_OUTPUT = Path("./CSV_FILES/google_search_companies.csv")
 DISCOVERY_FIELDS = (
     "company_name",
@@ -585,11 +591,13 @@ def discover_companies(
     shadow_observer=None,
     authoritative_session=None,
     acceptance_budget=None,
+    query_plan: CompanySearchQueryPlan | None = None,
 ):
     """Run all queries, merge unique domains, and checkpoint after each query."""
     query_file = Path(query_file)
     output_path = Path(output_path)
-    queries = load_queries(query_file)
+    query_plan = query_plan or load_company_search_query_plan(query_file)
+    queries = list(query_plan.queries)
     authoritative = authoritative_session is not None
     discoveries = (
         [] if authoritative or rebuild
@@ -626,8 +634,11 @@ def discover_companies(
         except Exception:
             pass
         for query_index, query in enumerate(queries):
+            if authoritative:
+                authoritative_session.assert_heartbeat_healthy()
             if verbose:
                 print(f"[+] Searching: {query}")
+            propagating_failure = False
             try:
                 query_stats = {
                     "inspected": 0, "known": 0, "same_run": 0, "new": 0,
@@ -800,9 +811,16 @@ def discover_companies(
                 if verbose:
                     print(f"[+] Stored {len(discoveries)} unique company domains")
             except RegistryUnavailableError:
+                propagating_failure = True
                 raise
             except Exception as error:
                 print(f"[-] Query failed ({query}): {type(error).__name__}: {error}")
+            except BaseException:
+                propagating_failure = True
+                raise
+            finally:
+                if authoritative and not propagating_failure:
+                    authoritative_session.assert_heartbeat_healthy()
             if query_index + 1 < len(queries) and delay:
                 sleep(delay)
     finally:
@@ -841,6 +859,19 @@ def run_search_discovery(
     if mode.is_authoritative and registry_database is None:
         raise ValueError("authoritative modes require --registry-database")
 
+    query_file = discovery_options.get("query_file", DEFAULT_QUERY_FILE)
+    configuration = build_search_run_configuration(
+        query_file,
+        discovery_mode=mode,
+        new_company_limit=discovery_options.get("limit", 20),
+        query_delay_seconds=discovery_options.get("delay", 3),
+        result_timeout_seconds=discovery_options.get("timeout", 15),
+        windowed=discovery_options.get("windowed", False),
+        incremental=discovery_options.get("incremental", False),
+        rebuild=discovery_options.get("rebuild", False),
+    )
+    discovery_options["query_plan"] = configuration.query_plan
+
     session = None
     shadow = None
     if mode.is_authoritative:
@@ -849,6 +880,7 @@ def run_search_discovery(
             authoritative_export_directory,
             mode=mode,
             run_id=registry_run_id,
+            run_configuration_hash=configuration.configuration_sha256,
         )
     else:
         from company_registry.shadow import open_shadow_observer
@@ -859,13 +891,20 @@ def run_search_discovery(
             report_directory=Path(shadow_report_directory),
         )
     try:
+        if session is not None:
+            session.start_heartbeat()
         discoveries = discover_companies(
             shadow_observer=shadow,
             authoritative_session=session,
             **discovery_options,
         )
         export = session.complete() if session is not None else None
-        return {"discoveries": discoveries, "authoritative_export": export}
+        return {
+            "discoveries": discoveries,
+            "authoritative_export": export,
+            "run_configuration": configuration.canonical_payload,
+            "run_configuration_hash": configuration.configuration_sha256,
+        }
     except BaseException:
         if session is not None:
             try:

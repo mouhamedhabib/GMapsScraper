@@ -18,7 +18,10 @@ acceptance budgets. See the canonical
 [`GS-01 audit`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md) for evidence and phased
 remediation. GS-02 defines the remediation architecture and stable task
 sequence. GS02-IMP-00 freezes the audited P0 defects as offline expected-failure
-contracts without remediating them. Do not infer Maps capabilities for Search.
+contracts without remediating them. GS02-IMP-01 adds an independent query
+parser/default and exact schema-free run-configuration identity. GS02-IMP-02
+adds a Search-owned coordinator and resolves the missing-heartbeat defect for
+fresh runs. Do not infer Maps capabilities for Search.
 
 ## Confirmed implementation surface
 
@@ -27,10 +30,13 @@ Targeted source inspection confirms:
 - `utils/google_search_discovery.py` provides query loading, browser creation,
   organic-result extraction, URL/title filtering, atomic legacy CSV writes,
   incremental discovery, and CLI parsing.
+- `utils/search_run_config.py` provides the strict company Search query plan,
+  raw-file and canonical-list digests, and versioned exact configuration hash.
 - Its CLI exposes legacy defaults plus registry/shadow/authoritative-related
   options.
 - `company_registry/search_authoritative.py` defines `search_observation()` and
-  `AuthoritativeSearchSession`, reusing part of the Maps authoritative base.
+  an independent `AuthoritativeSearchSession` coordinator that composes shared
+  schema-v8 registry, lifecycle, and writer-lease primitives.
 - `company_registry/PHASE_3C2.md` records an older offline authoritative Search
   contract and shared cross-source resolution evidence.
 - Focused tests include `tests/test_google_search_discovery.py` and
@@ -41,6 +47,9 @@ These facts establish code presence, not a current production-readiness claim.
 ## Public interfaces and outputs
 
 - Module CLI: `python -m utils.google_search_discovery`.
+- Company Search now defaults to `search_company_queries.txt`; Maps remains on
+  `queries.txt` and job discovery remains on `google_queries.txt`. No operator
+  query list is seeded or approved by this change, so supply an explicit file.
 - Legacy default output: `CSV_FILES/google_search_companies.csv` with company,
   website, source, query, and result-URL evidence.
 - Registry modes accept explicit database/run/export inputs. GS-01 verified
@@ -71,24 +80,30 @@ profiles, cleanup, and resource implications.
 
 ## Current acceptance boundary
 
-- Search reaches the schema-v8 shared resolver and cross-source identity logic,
-  but does not meet the durable query, budget, lease, outcome, publication, or
-  release contract required for production.
-- Search inherits Maps-specific finalization; this is not source-specific
-  verified Search publication and must not be used to claim Maps parity.
+- Search reaches the schema-v8 shared resolver and cross-source identity logic.
+  Fresh runs now own heartbeat start, health checks, fenced transitions, and
+  lease release, but resume/orphan recovery remains unimplemented.
+- The IMP-01 configuration is validated before Search session/browser creation
+  and its exact hash is persisted on the run. Durable query/result ledger wiring
+  belongs to IMP-03.
+- The independent coordinator temporarily preserves the existing Maps-shaped
+  finalization artifacts. This is not Search-specific verified publication and
+  must not be used to claim Maps parity; IMP-10 owns that replacement.
 - Contact enrichment remains a separate CSV workflow rather than authoritative
   registry-linked evidence.
 - Filtering quality and current live Google behavior remain unmeasured.
-- GS02-IMP-00 is complete. No Search remediation, schema migration, live
-  request, production operation, or hybrid work is approved. GS02-IMP-01 is the
-  exact next proposed task and awaits operator approval.
+- GS02-IMP-00 through GS02-IMP-02 are complete. No later Search remediation,
+  schema migration, live request, production operation, or hybrid work is
+  approved. GS02-IMP-03 is the exact next proposed task and awaits operator
+  approval.
 
 ## Relevant tests and documentation
 
 - `tests/test_google_search_discovery.py`
+- `tests/test_search_run_config.py`
 - `tests/test_search_authoritative_integration.py`
 - `tests/test_gs02_imp00_compatibility.py` (Maps compatibility locks and Search
-  P0 expected-failure contracts)
+  P0 remediation contracts)
 - `tests/test_search_email_fallback.py` (downstream fallback, not discovery
   equivalence)
 - [`../audits/GS-01_GOOGLE_SEARCH_AUDIT.md`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md)

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from csv import DictReader
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -14,20 +16,22 @@ from company_registry.discovery_adapter import RegistryUnavailableError
 from company_registry.exports import export_new_companies
 from company_registry.maps_authoritative import (
     AuthoritativeMapsSession,
-    AuthoritativeResumeError,
     maps_observation,
 )
 from company_registry.schema import MIGRATION_1, MIGRATION_2, MIGRATION_3
 from company_registry.search_authoritative import (
     AuthoritativeSearchSession,
+    SearchRunExistsError,
     search_observation,
 )
+from company_registry.run_lifecycle import RunStateTransitionError
 from company_registry.storage import initialize_registry, open_registry
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
 
 
 STAMP = "2026-10-09T12:00:00+00:00"
+SEARCH_CONFIG_HASH = "a" * 64
 
 
 class Driver:
@@ -79,6 +83,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
     def search_session(self, run_id="search-run"):
         return AuthoritativeSearchSession(
             self.database, self.exports, run_id=run_id,
+            run_configuration_hash=SEARCH_CONFIG_HASH,
         )
 
     def maps_session(self, run_id="maps-run"):
@@ -116,6 +121,13 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             )
 
         self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 1)
+        self.assertEqual(
+            self.scalar(
+                "SELECT run_config_hash FROM discovery_runs "
+                "WHERE run_id='mocked-search'"
+            ),
+            result["run_configuration_hash"],
+        )
         self.assertEqual(result["authoritative_export"]["rows"], 1)
         self.assertFalse(self.legacy_output.exists())
         with result["authoritative_export"]["csv"].open(
@@ -276,12 +288,15 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         connection.commit()
         connection.close()
         with self.assertRaises(RegistryUnavailableError):
-            AuthoritativeSearchSession(old, self.exports)
+            AuthoritativeSearchSession(
+                old, self.exports, run_configuration_hash=SEARCH_CONFIG_HASH,
+            )
 
         maps = self.maps_session("shared-run-id")
-        with self.assertRaises(AuthoritativeResumeError):
+        with self.assertRaises(SearchRunExistsError):
             AuthoritativeSearchSession(
                 self.database, self.exports, run_id=maps.run_id,
+                run_configuration_hash=SEARCH_CONFIG_HASH,
             )
         maps.fail()
 
@@ -308,7 +323,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         session = self.search_session("export-failure")
         session.resolve(self.search_observation(), RunAcceptanceBudget(1))
         with patch(
-            "company_registry.maps_authoritative.export_new_companies",
+            "company_registry.search_authoritative.export_new_companies",
             side_effect=OSError("disk full"),
         ):
             with self.assertRaisesRegex(OSError, "disk full"):
@@ -322,3 +337,79 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         )
         self.assertEqual(rebuilt["rows"], 1)
 
+    def test_search_coordinator_owns_configuration_lease_and_heartbeat(self):
+        independent = self.search_session("owned-not-inherited")
+        self.assertNotIsInstance(independent, AuthoritativeMapsSession)
+        independent.fail()
+
+        base_time = datetime.now(timezone.utc)
+        ticks = iter(
+            base_time + timedelta(seconds=90 * index)
+            for index in range(5)
+        )
+        session = AuthoritativeSearchSession(
+            self.database,
+            self.exports,
+            run_id="fake-clock-heartbeat",
+            run_configuration_hash=SEARCH_CONFIG_HASH,
+            lease_seconds=120,
+            now_provider=lambda: next(ticks),
+        )
+        for _ in range(3):
+            session.heartbeat()
+        result = session.resolve(self.search_observation(), RunAcceptanceBudget(1))
+        self.assertEqual(result.outcome, "new")
+        session.fail()
+        connection = open_registry(self.database)
+        try:
+            row = connection.execute(
+                "SELECT run_config_hash, lease_owner FROM discovery_runs WHERE run_id=?",
+                (session.run_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertEqual(row["run_config_hash"], SEARCH_CONFIG_HASH)
+        self.assertIsNone(row["lease_owner"])
+
+    def test_heartbeat_failure_stops_search_acceptance_and_releases_owner(self):
+        session = AuthoritativeSearchSession(
+            self.database,
+            self.exports,
+            run_id="heartbeat-failure",
+            run_configuration_hash=SEARCH_CONFIG_HASH,
+            heartbeat_interval_seconds=0.01,
+        )
+        attempted = Event()
+
+        def fail_renewal():
+            attempted.set()
+            raise RuntimeError("renewal lost")
+
+        session.heartbeat = fail_renewal
+        session.start_heartbeat()
+        self.assertTrue(attempted.wait(1))
+        with self.assertRaisesRegex(RegistryUnavailableError, "heartbeat failed"):
+            session.resolve(self.search_observation(), RunAcceptanceBudget(1))
+        with self.assertRaisesRegex(RegistryUnavailableError, "heartbeat failed"):
+            session.fail()
+        self.assertIsNone(self.scalar(
+            "SELECT lease_owner FROM discovery_runs WHERE run_id='heartbeat-failure'"
+        ))
+
+    def test_search_coordinator_never_releases_another_writer_lease(self):
+        session = self.search_session("ownership-loss")
+        connection = open_registry(self.database)
+        try:
+            connection.execute(
+                "UPDATE discovery_runs SET lease_owner=? WHERE run_id=?",
+                ("other-writer", session.run_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(RunStateTransitionError, "owned elsewhere"):
+            session.fail()
+        self.assertEqual(self.scalar(
+            "SELECT lease_owner FROM discovery_runs WHERE run_id='ownership-loss'"
+        ), "other-writer")

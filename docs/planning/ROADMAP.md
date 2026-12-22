@@ -7,11 +7,13 @@
 | 3 | GS-01 Google Search technical audit | Complete; NO-GO | Evidence-backed audit published; no application changes |
 | 4 | GS-02 Search remediation architecture design | Complete; remediation unapproved | Stable task sequence, provider gate, browser assessment, acceptance and rollback contracts documented |
 | 5 | GS02-IMP-00 compatibility/defect test baseline | Complete | Maps contracts frozen and GS-01 P0 defects reproduced offline |
-| 6 | GS02-IMP-01 Search query/configuration contract | Pending operator approval | Separate Search default/parser and exact configuration model pass focused offline tests |
-| 7 | Google Search remediation tasks GS02-IMP-02 through -13 | Unapproved | Small tasks pass their documented dependencies and offline acceptance criteria |
-| 8 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
-| 9 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
-| 10 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
+| 6 | GS02-IMP-01 Search query/configuration contract | Complete | Separate Search default/parser and exact configuration model pass focused offline tests |
+| 7 | GS02-IMP-02 Search-owned coordinator | Complete | Search no longer inherits Maps session behavior; exact configuration, v8 lease/lifecycle composition, heartbeat, and cleanup pass offline tests |
+| 8 | GS02-IMP-03 query ledger and result telemetry | Pending operator approval | Wire v8 query attempts/results and typed query outcomes without changing terminal-status policy |
+| 9 | Google Search remediation tasks GS02-IMP-04 through -13 | Unapproved | Small tasks pass their documented dependencies and offline acceptance criteria |
+| 10 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
+| 11 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
+| 12 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
 
 Google Maps remains the stabilized production baseline while Search is
 investigated. Batch 03 Maps operation is a separate operator workflow with its

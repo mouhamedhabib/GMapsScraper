@@ -12,8 +12,8 @@ numbers.
 | Maps authoritative session | `company_registry/maps_authoritative.py` | `AuthoritativeMapsSession`, `recover_finalizing_run()`, `verify_finalized_run()` |
 | Terminal inspection | `company_registry/partial_inspection.py` | `inspect_terminal_run()` and CLI entry point |
 | Terminal export recovery | `company_registry/export_recovery.py` | `recover_terminal_run_exports()` |
-| Company Search | `utils/google_search_discovery.py` | `discover_companies()`, `run_search_discovery()`, `main()` |
-| Search registry adapter | `company_registry/search_authoritative.py` | `search_observation()`, `AuthoritativeSearchSession` |
+| Company Search | `utils/google_search_discovery.py`, `utils/search_run_config.py` | `load_company_search_query_plan()`, `SearchRunConfiguration`, `discover_companies()`, `run_search_discovery()`, `main()` |
+| Search registry coordinator | `company_registry/search_authoritative.py` | `search_observation()`, `validate_search_authoritative_paths()`, `AuthoritativeSearchSession` |
 | Registry schema/storage | `company_registry/schema.py`, `storage.py` | `SCHEMA_VERSION`, `open_registry()`, `open_registry_readonly()`, explicit `initialize_registry()`/`migrate_registry()` |
 | Registry resolution | `company_registry/models.py`, `normalization.py`, `resolver.py`, `repository.py`, `service.py` | `IdentityObservation`, `Resolution`, `RegistryService` |
 | Lifecycle/leases | `company_registry/run_lifecycle.py`, `run_lease.py` | guarded transitions and writer fencing |
@@ -34,7 +34,7 @@ numbers.
   `test_maps_website_navigation_safety.py`, `test_maps_geography_validation.py`,
   `test_company_registry_query_budget.py`, and
   `test_company_registry_query_observability.py`.
-- Company Search: `test_google_search_discovery.py` and
+- Company Search: `test_search_run_config.py`, `test_google_search_discovery.py` and
   `test_search_authoritative_integration.py`; the GS-02 design specifies the
   missing lifecycle, authorization, publication, and browser test layers.
 - Registry: files beginning `tests/test_company_registry_` plus source-specific

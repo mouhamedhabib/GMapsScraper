@@ -1,17 +1,106 @@
-"""Opt-in SQLite-authoritative coordination for Google Search discovery."""
+"""Search-owned SQLite-authoritative coordination for company discovery."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
+from threading import Event, Lock, Thread
+from typing import Callable
 from uuid import uuid4
 
-from company_registry.maps_authoritative import AuthoritativeMapsSession
-from company_registry.models import IdentityObservation
+from company_registry.discovery_adapter import (
+    AuthoritativeDiscoveryAdapter,
+    DiscoveryDecision,
+    DiscoveryMode,
+    RegistryUnavailableError,
+    parse_discovery_mode,
+)
+from company_registry.exports import (
+    FailureInjector,
+    export_new_companies,
+    export_qualified_leads,
+    verify_export_manifest,
+    verify_run_exports,
+)
+from company_registry.models import (
+    Classification,
+    IdentityObservation,
+    ResolutionAction,
+)
 from company_registry.normalization import canonical_json, normalize_domain
+from company_registry.qualification import (
+    DEFAULT_QUALIFICATION_POLICY,
+    assess_run,
+    qualification_policy,
+)
+from company_registry.run_lifecycle import transition_run
+from company_registry.run_lease import heartbeat_run_lease, release_run_lease
+from company_registry.service import (
+    NewCompanyBudgetExhausted,
+    QueryNewCompanyBudgetExhausted,
+)
+from company_registry.shadow import DEFAULT_SHADOW_DATABASE
+from company_registry.storage import DEFAULT_DATABASE, open_registry
 
 
 DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY = Path("data/authoritative_search")
+
+
+class UnsafeSearchAuthoritativePathError(ValueError):
+    """A Search coordinator path violates an authoritative safety boundary."""
+
+
+class SearchRunExistsError(RuntimeError):
+    """A fresh Search run attempted to reuse an existing cross-source run ID."""
+
+
+def _inside(path: Path, parent: Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def validate_search_authoritative_paths(
+    database: str | Path,
+    export_directory: str | Path,
+    *,
+    mode: str | DiscoveryMode,
+) -> tuple[Path, Path]:
+    """Apply Search-owned path safety without changing Maps configuration."""
+    project = Path(__file__).resolve().parents[1]
+    database_path = Path(database).expanduser().resolve()
+    export_path = Path(export_directory).expanduser().resolve()
+    production_database = (project / DEFAULT_DATABASE).resolve()
+    shadow_database = (project / DEFAULT_SHADOW_DATABASE).resolve()
+    parse_discovery_mode(mode)
+
+    if database_path == shadow_database:
+        raise UnsafeSearchAuthoritativePathError(
+            f"Authoritative Search refuses the shadow registry: {database_path}"
+        )
+    if database_path == production_database:
+        raise UnsafeSearchAuthoritativePathError(
+            "Authoritative Search production registry activation is not implemented"
+        )
+
+    forbidden_outputs = (
+        (project / "CSV_FILES").resolve(),
+        (project / "exports").resolve(),
+        (project / "data" / "reports").resolve(),
+    )
+    if any(_inside(export_path, protected) for protected in forbidden_outputs):
+        raise UnsafeSearchAuthoritativePathError(
+            f"Authoritative Search exports must be isolated: {export_path}"
+        )
+    if export_path == database_path or _inside(database_path, export_path):
+        raise UnsafeSearchAuthoritativePathError(
+            "Authoritative Search export directory cannot contain the SQLite database"
+        )
+    return database_path, export_path
 
 
 def search_observation(
@@ -55,20 +144,334 @@ def search_observation(
     )
 
 
-class AuthoritativeSearchSession(AuthoritativeMapsSession):
-    """Own one non-resumable Search run using the shared registry contract."""
+@dataclass(frozen=True)
+class SearchAuthoritativeOutcome:
+    outcome: str
+    decision: DiscoveryDecision
+
+
+class AuthoritativeSearchSession:
+    """Coordinate one fresh Search run by composing schema-v8 primitives."""
 
     def __init__(
         self,
         database: str | Path,
         export_directory: str | Path = DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
         *,
-        mode="authoritative-canary",
+        run_configuration_hash: str,
+        mode: str | DiscoveryMode = DiscoveryMode.AUTHORITATIVE_CANARY,
         run_id: str | None = None,
+        lease_seconds: int = 120,
+        heartbeat_interval_seconds: float = 40.0,
+        lease_owner: str | None = None,
+        now_provider: Callable[[], datetime] | None = None,
     ) -> None:
-        super().__init__(
+        parsed_mode = parse_discovery_mode(mode)
+        if not parsed_mode.is_authoritative:
+            raise ValueError("AuthoritativeSearchSession requires an authoritative mode")
+        if lease_seconds < 1:
+            raise ValueError("lease_seconds must be >= 1")
+        if heartbeat_interval_seconds <= 0:
+            raise ValueError("heartbeat_interval_seconds must be > 0")
+        if (
+            len(run_configuration_hash) != 64
+            or any(
+                character not in "0123456789abcdef"
+                for character in run_configuration_hash
+            )
+        ):
+            raise ValueError("run_configuration_hash must be a lowercase SHA-256 digest")
+
+        self.mode = parsed_mode
+        self.database, self.export_directory = validate_search_authoritative_paths(
             database,
             export_directory,
-            mode=mode,
-            run_id=run_id or f"search-{uuid4()}",
+            mode=self.mode,
         )
+        self.run_id = run_id or f"search-{uuid4()}"
+        self.run_configuration_hash = run_configuration_hash
+        self.lease_seconds = lease_seconds
+        self.heartbeat_interval_seconds = heartbeat_interval_seconds
+        self.lease_owner = lease_owner or f"search-writer-{uuid4()}"
+        self._now = now_provider or (lambda: datetime.now(timezone.utc))
+        self.adapter = AuthoritativeDiscoveryAdapter(self.database, mode=self.mode)
+        self.qualification_policy = qualification_policy(
+            DEFAULT_QUALIFICATION_POLICY.version
+        )
+        self.export_result: dict | None = None
+        self.qualification_result: dict | None = None
+        self.qualified_export_results: dict[str, dict] = {}
+        self._closed = False
+        self._heartbeat_stop = Event()
+        self._heartbeat_thread: Thread | None = None
+        self._heartbeat_error: BaseException | None = None
+        self._heartbeat_lock = Lock()
+        self._create_run()
+
+    def _create_run(self) -> None:
+        now_value = self._now()
+        now = now_value.isoformat()
+        expires = (now_value + timedelta(seconds=self.lease_seconds)).isoformat()
+        try:
+            connection = open_registry(self.database)
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                exists = connection.execute(
+                    "SELECT 1 FROM discovery_runs WHERE run_id=?", (self.run_id,),
+                ).fetchone()
+                if exists is not None:
+                    raise SearchRunExistsError(
+                        f"Run ID {self.run_id!r} already exists; Search resume is not "
+                        "implemented. Start with a new run ID."
+                    )
+                connection.execute(
+                    """INSERT INTO discovery_runs
+                       (run_id, run_type, status, started_at, created_at,
+                        new_company_limit, max_new_per_query, run_config_hash,
+                        lease_owner, lease_expires_at, heartbeat_at, updated_at)
+                       VALUES (?, 'SCRAPE', 'RUNNING', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)""",
+                    (
+                        self.run_id,
+                        now,
+                        now,
+                        self.run_configuration_hash,
+                        self.lease_owner,
+                        expires,
+                        now,
+                        now,
+                    ),
+                )
+                connection.commit()
+            except BaseException:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
+            finally:
+                connection.close()
+        except SearchRunExistsError:
+            raise
+        except Exception as error:
+            raise RegistryUnavailableError(
+                "Authoritative Search initialization failed closed: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+
+    def heartbeat(self) -> str:
+        return heartbeat_run_lease(
+            self.database,
+            self.run_id,
+            self.lease_owner,
+            lease_seconds=self.lease_seconds,
+            now=self._now(),
+        )
+
+    def _heartbeat_loop(self) -> None:
+        while not self._heartbeat_stop.wait(self.heartbeat_interval_seconds):
+            try:
+                self.heartbeat()
+            except BaseException as error:
+                with self._heartbeat_lock:
+                    self._heartbeat_error = error
+                self._heartbeat_stop.set()
+                return
+
+    def start_heartbeat(self) -> None:
+        """Start Search-owned lease renewal after exact configuration exists."""
+        if self._heartbeat_thread is not None:
+            return
+        self._heartbeat_stop.clear()
+        self._heartbeat_thread = Thread(
+            target=self._heartbeat_loop,
+            name=f"search-registry-lease-{self.run_id}",
+            daemon=True,
+        )
+        self._heartbeat_thread.start()
+
+    def assert_heartbeat_healthy(self) -> None:
+        with self._heartbeat_lock:
+            error = self._heartbeat_error
+        if error is not None:
+            raise RegistryUnavailableError(
+                f"Search writer lease heartbeat failed for run {self.run_id!r}"
+            ) from error
+
+    def _stop_heartbeat(self) -> None:
+        self._heartbeat_stop.set()
+        if self._heartbeat_thread is not None:
+            self._heartbeat_thread.join(
+                timeout=max(self.heartbeat_interval_seconds * 2, 1.0)
+            )
+            if self._heartbeat_thread.is_alive():
+                raise RegistryUnavailableError(
+                    f"Search heartbeat thread did not stop for run {self.run_id!r}"
+                )
+            self._heartbeat_thread = None
+
+    def release_lease(self) -> None:
+        """Stop renewal, then release only this coordinator's writer token."""
+        stop_error = None
+        try:
+            self._stop_heartbeat()
+        except BaseException as error:
+            stop_error = error
+        try:
+            release_run_lease(self.database, self.run_id, self.lease_owner)
+        except BaseException as release_error:
+            if stop_error is not None:
+                raise stop_error from release_error
+            raise
+        if stop_error is not None:
+            raise stop_error
+
+    def _transition(self, target_status: str) -> None:
+        self.assert_heartbeat_healthy()
+        transition_run(
+            self.database,
+            self.run_id,
+            target_status,
+            lease_owner=self.lease_owner,
+        )
+
+    def resolve(
+        self, observation: IdentityObservation, budget,
+    ) -> SearchAuthoritativeOutcome:
+        """Preserve current Search resolution until durable budgets land in IMP-05."""
+        self.assert_heartbeat_healthy()
+        preview = self.adapter.preview(observation)
+        possible_new = (
+            preview.resolution.classification is Classification.NEW
+            and preview.resolution.action is ResolutionAction.CREATE_COMPANY
+        )
+        reservation = budget.try_reserve() if possible_new else None
+        if possible_new and reservation is None:
+            return SearchAuthoritativeOutcome("limit", preview)
+        try:
+            decision = self.adapter.commit(
+                self.run_id, observation, lease_owner=self.lease_owner,
+            )
+        except (NewCompanyBudgetExhausted, QueryNewCompanyBudgetExhausted):
+            if reservation is not None:
+                reservation.release()
+            return SearchAuthoritativeOutcome("limit", preview)
+        except BaseException:
+            if reservation is not None:
+                reservation.release()
+            raise
+
+        resolution = decision.resolution
+        is_new = (
+            resolution.classification is Classification.NEW
+            and resolution.action is ResolutionAction.CREATE_COMPANY
+            and not resolution.requires_review
+        )
+        if is_new and decision.newly_committed:
+            if reservation is None:
+                raise RegistryUnavailableError(
+                    "Authoritative Search decision became NEW without a reservation"
+                )
+            reservation.commit()
+            return SearchAuthoritativeOutcome("new", decision)
+        if reservation is not None:
+            reservation.release()
+        if is_new:
+            return SearchAuthoritativeOutcome("same_run", decision)
+        return SearchAuthoritativeOutcome(
+            {
+                Classification.KNOWN: "known",
+                Classification.UPDATED: (
+                    "branch"
+                    if resolution.action is ResolutionAction.CREATE_BRANCH
+                    else "updated"
+                ),
+                Classification.AMBIGUOUS: "ambiguous",
+                Classification.QUARANTINED: "quarantined",
+                Classification.LEGACY_UNKNOWN: "known",
+            }[resolution.classification],
+            decision,
+        )
+
+    def complete(
+        self,
+        *,
+        status: str = "SUCCESS",
+        failure_injector: FailureInjector | None = None,
+    ) -> dict:
+        """Keep transitional publication compatible until Search IMP-10."""
+        if self._closed:
+            raise RuntimeError(f"Discovery run {self.run_id!r} is already closed")
+        if status not in {"SUCCESS", "PARTIAL"}:
+            raise ValueError("Completed Search runs must end in SUCCESS or PARTIAL")
+        primary_error = None
+        try:
+            self._transition("FINALIZING")
+
+            def inject(artifact: str) -> FailureInjector | None:
+                if failure_injector is None:
+                    return None
+                return lambda point: failure_injector(f"{artifact}:{point}")
+
+            export_new_companies(
+                self.database,
+                self.run_id,
+                self.export_directory,
+                failure_injector=inject("discovery"),
+                verified_maps_publication=True,
+            )
+            self.qualification_result = assess_run(
+                self.database, self.run_id, policy=self.qualification_policy,
+            )
+            for purpose in ("employment", "mission"):
+                export_qualified_leads(
+                    self.database,
+                    self.run_id,
+                    self.export_directory,
+                    purpose=purpose,
+                    policy_version=self.qualification_policy.version,
+                    failure_injector=inject(purpose),
+                )
+            verified = verify_run_exports(
+                self.database,
+                self.run_id,
+                self.export_directory,
+                policy_version=self.qualification_policy.version,
+            )
+            self.export_result = verified["discovery"]
+            self.qualified_export_results = {
+                purpose: verified[purpose] for purpose in ("employment", "mission")
+            }
+            for result in verified.values():
+                verify_export_manifest(result["manifest"])
+            if failure_injector:
+                failure_injector("after_exports_verified_before_success")
+            self._transition(status)
+            self._closed = True
+            return self.export_result
+        except BaseException as error:
+            primary_error = error
+            self._closed = True
+            raise
+        finally:
+            try:
+                self.release_lease()
+            except BaseException:
+                if primary_error is None:
+                    raise
+
+    def fail(self, status: str = "FAILED") -> None:
+        if self._closed:
+            raise RuntimeError(f"Discovery run {self.run_id!r} is already closed")
+        if status not in {"FAILED", "INTERRUPTED"}:
+            raise ValueError("Failed Search runs must end in FAILED or INTERRUPTED")
+        primary_error = None
+        try:
+            self._transition(status)
+            self._closed = True
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                self.release_lease()
+            except BaseException:
+                if primary_error is None:
+                    raise
