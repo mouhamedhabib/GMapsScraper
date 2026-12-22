@@ -4,7 +4,7 @@
 
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
-on 2026-12-21; GS02-IMP-01 through GS02-IMP-03 completed on 2026-12-22. Google
+on 2026-12-21; GS02-IMP-01 through GS02-IMP-04 completed on 2026-12-22. Google
 Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
@@ -62,11 +62,24 @@ compatibility validation ran 141 tests successfully with only the non-durable-
 budget contract remaining an expected failure. No schema, dependency, browser,
 production, or Maps application change occurred.
 
+GS02-IMP-04 derives terminal Search status from the schema-v8 ordered query
+ledger plus persisted result and decision evidence. Complete plans become
+`SUCCESS`; recoverable incomplete plans with verified partial artifacts become
+terminal `PARTIAL`; recoverable stops without partial evidence become
+`INTERRUPTED`; fatal failures become `FAILED`. Incomplete and failed live paths
+now return non-zero, while legitimate empty results remain successful. A
+process-local target is explicitly insufficient for `SUCCESS` until IMP-05.
+Focused Search, lifecycle, registry-observability, and Maps compatibility
+validation ran 149 tests successfully with only the non-durable-budget contract
+remaining an expected failure. No schema, dependency, browser, production, or
+Maps application change occurred.
+
 ## Proposed next task
 
-**GS02-IMP-04 — Implement truthful Search run-outcome derivation and live-mode
-exit semantics**, pending explicit operator approval. Later task IDs remain
-unapproved and must follow the dependency order in the GS-02 design.
+**GS02-IMP-05 — Wire transactional global/per-query Search budgets and
+registry-only production deduplication**, pending explicit operator approval.
+Later task IDs remain unapproved and must follow the dependency order in the
+GS-02 design.
 
 ADR-01 Phase II remains gated until Search passes independent production
 acceptance. Google Maps remains protected and unchanged.

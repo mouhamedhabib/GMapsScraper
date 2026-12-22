@@ -49,6 +49,11 @@ from company_registry.service import (
 )
 from company_registry.shadow import DEFAULT_SHADOW_DATABASE
 from company_registry.storage import DEFAULT_DATABASE, open_registry
+from utils.search_query_outcomes import (
+    SearchRunOutcome,
+    SearchRunStatus,
+    derive_search_run_outcome,
+)
 
 
 DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY = Path("data/authoritative_search")
@@ -370,6 +375,46 @@ class AuthoritativeSearchSession:
             }
         finally:
             connection.close()
+
+    def derive_run_outcome(self, *, fatal_error: bool = False) -> SearchRunOutcome:
+        """Read schema-v8 evidence and derive, without trusting caller counters."""
+        connection = open_registry(self.database)
+        try:
+            query_statuses = tuple(
+                str(row["query_status"])
+                for row in connection.execute(
+                    "SELECT query_status FROM discovery_run_queries "
+                    "WHERE run_id=? ORDER BY query_index",
+                    (self.run_id,),
+                )
+            )
+            persisted_result_count = int(connection.execute(
+                "SELECT count(*) FROM discovery_run_query_results WHERE run_id=?",
+                (self.run_id,),
+            ).fetchone()[0])
+            persisted_decision_count = int(connection.execute(
+                "SELECT count(*) FROM discovery_run_decisions WHERE run_id=?",
+                (self.run_id,),
+            ).fetchone()[0])
+        finally:
+            connection.close()
+        return derive_search_run_outcome(
+            query_statuses,
+            persisted_result_count=persisted_result_count,
+            persisted_decision_count=persisted_decision_count,
+            fatal_error=fatal_error,
+        )
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def finalize_outcome(self, outcome: SearchRunOutcome) -> dict | None:
+        """Apply one already-derived terminal outcome through fenced lifecycle APIs."""
+        if outcome.status in {SearchRunStatus.SUCCESS, SearchRunStatus.PARTIAL}:
+            return self.complete(status=outcome.status.value)
+        self.fail(outcome.status.value)
+        return None
 
     def start_query(self, query_index: int) -> None:
         try:

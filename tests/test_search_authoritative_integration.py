@@ -28,6 +28,7 @@ from company_registry.run_lifecycle import RunStateTransitionError
 from company_registry.storage import initialize_registry, open_registry
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
+from utils.search_query_outcomes import SearchDiscoveryIncompleteError
 
 
 STAMP = "2026-10-09T12:00:00+00:00"
@@ -117,7 +118,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
                 authoritative_export_directory=self.exports,
                 query_file=self.query,
                 output_path=self.legacy_output,
-                limit=1,
+                limit=2,
                 delay=0,
                 driver_factory=lambda windowed=False: Driver(),
             )
@@ -241,7 +242,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         self.assertEqual(failed_budget.snapshot()["reserved"], 0)
         self.assertEqual(failed_budget.snapshot()["committed"], 0)
 
-    def test_global_limit_across_queries_and_no_legacy_checkpoint(self):
+    def test_process_local_limit_cannot_claim_durable_success(self):
         calls = []
 
         def fake_search(driver, query, limit, timeout, verbose=False, start=0):
@@ -254,19 +255,23 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         ), patch(
             "utils.google_search_discovery.discovery_timestamp", return_value=STAMP,
         ):
-            result = run_search_discovery(
-                discovery_mode="authoritative",
-                registry_database=self.database,
-                registry_run_id="global-limit",
-                authoritative_export_directory=self.exports,
-                query_file=self.query,
-                output_path=self.legacy_output,
-                limit=1,
-                delay=0,
-                driver_factory=lambda windowed=False: Driver(),
-            )
+            with self.assertRaises(SearchDiscoveryIncompleteError) as raised:
+                run_search_discovery(
+                    discovery_mode="authoritative",
+                    registry_database=self.database,
+                    registry_run_id="global-limit",
+                    authoritative_export_directory=self.exports,
+                    query_file=self.query,
+                    output_path=self.legacy_output,
+                    limit=1,
+                    delay=0,
+                    driver_factory=lambda windowed=False: Driver(),
+                )
         self.assertEqual(len(calls), 1)
-        self.assertEqual(result["authoritative_export"]["rows"], 1)
+        self.assertEqual(raised.exception.run_outcome.status.value, "PARTIAL")
+        self.assertEqual(self.scalar(
+            "SELECT status FROM discovery_runs WHERE run_id='global-limit'"
+        ), "PARTIAL")
         self.assertFalse(self.legacy_output.exists())
 
     def test_invalid_registry_and_existing_cross_source_run_rejected_pre_browser(self):
@@ -304,7 +309,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             )
         maps.fail()
 
-    def test_interruption_marks_failed_and_export_failure_is_recoverable(self):
+    def test_interruption_is_truthful_and_export_failure_is_recoverable(self):
         with patch(
             "utils.google_search_discovery.search_query",
             side_effect=KeyboardInterrupt(),
@@ -322,7 +327,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
                 )
         self.assertEqual(self.scalar(
             "SELECT status FROM discovery_runs WHERE run_id='interrupted'"
-        ), "FAILED")
+        ), "INTERRUPTED")
         self.assertEqual(self.scalar(
             "SELECT query_status FROM discovery_run_queries "
             "WHERE run_id='interrupted' AND query_index=0"

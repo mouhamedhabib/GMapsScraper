@@ -23,6 +23,53 @@ class SearchQueryOutcome(str, Enum):
         return self in {self.COMPLETED, self.NO_RESULTS}
 
 
+class SearchRunStatus(str, Enum):
+    """Terminal schema-v8 status selected from durable Search evidence."""
+
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    INTERRUPTED = "INTERRUPTED"
+    FAILED = "FAILED"
+
+
+class SearchTerminationReason(str, Enum):
+    """Bounded explanation for a terminal Search run status."""
+
+    COMPLETE_QUERY_PLAN = "COMPLETE_QUERY_PLAN"
+    INCOMPLETE_QUERY_PLAN = "INCOMPLETE_QUERY_PLAN"
+    VERIFICATION_ABORTED = "VERIFICATION_ABORTED"
+    CONSENT_ABORTED = "CONSENT_ABORTED"
+    NETWORK_INTERRUPTED = "NETWORK_INTERRUPTED"
+    SEARCH_TIMEOUT = "SEARCH_TIMEOUT"
+    OPERATOR_INTERRUPTED = "OPERATOR_INTERRUPTED"
+    FATAL_FAILURE = "FATAL_FAILURE"
+
+
+@dataclass(frozen=True)
+class SearchRunOutcome:
+    """Run-level outcome derived from persisted query and execution evidence."""
+
+    status: SearchRunStatus
+    termination_reason: SearchTerminationReason
+    query_statuses: tuple[str, ...]
+    completed_query_count: int
+    persisted_result_count: int
+    persisted_decision_count: int
+
+    @property
+    def is_successful(self) -> bool:
+        return self.status is SearchRunStatus.SUCCESS
+
+    @property
+    def exit_code(self) -> int:
+        return {
+            SearchRunStatus.SUCCESS: 0,
+            SearchRunStatus.PARTIAL: 2,
+            SearchRunStatus.INTERRUPTED: 3,
+            SearchRunStatus.FAILED: 1,
+        }[self.status]
+
+
 @dataclass(frozen=True)
 class SearchQueryResult:
     """Typed, bounded summary of one durably recorded query attempt."""
@@ -55,13 +102,120 @@ class SearchDiscoveryResult:
 class SearchDiscoveryIncompleteError(RuntimeError):
     """Authoritative discovery produced a durable non-success query outcome."""
 
-    def __init__(self, result: SearchDiscoveryResult) -> None:
+    def __init__(
+        self,
+        result: SearchDiscoveryResult,
+        run_outcome: SearchRunOutcome | None = None,
+    ) -> None:
         self.result = result
+        self.run_outcome = run_outcome
         outcomes = ", ".join(
             f"{item.query_index}:{item.outcome.value}"
             for item in result.query_results if not item.is_successful
         )
-        super().__init__(f"Authoritative Search discovery is incomplete: {outcomes}")
+        terminal = (
+            f"; run={run_outcome.status.value}/"
+            f"{run_outcome.termination_reason.value}"
+            if run_outcome is not None else ""
+        )
+        super().__init__(
+            f"Authoritative Search discovery is incomplete: {outcomes or 'query plan'}"
+            f"{terminal}"
+        )
+
+
+class SearchDiscoveryExecutionError(RuntimeError):
+    """A live non-authoritative discovery stopped and must exit non-zero."""
+
+    def __init__(
+        self,
+        reason: SearchTerminationReason,
+        discoveries: list[dict],
+        *,
+        exit_code: int,
+        error_type: str | None = None,
+    ) -> None:
+        self.reason = reason
+        self.discoveries = discoveries
+        self.exit_code = exit_code
+        self.error_type = error_type
+        detail = f" ({error_type})" if error_type else ""
+        super().__init__(f"Google Search discovery stopped: {reason.value}{detail}")
+
+
+_SUCCESSFUL_QUERY_STATES = frozenset({"COMPLETED", "NO_RESULTS"})
+_RECOVERABLE_QUERY_REASONS = {
+    "VERIFICATION_ABORTED": SearchTerminationReason.VERIFICATION_ABORTED,
+    "CONSENT_ABORTED": SearchTerminationReason.CONSENT_ABORTED,
+    "NETWORK_INTERRUPTED": SearchTerminationReason.NETWORK_INTERRUPTED,
+    "SEARCH_TIMEOUT": SearchTerminationReason.SEARCH_TIMEOUT,
+}
+_KNOWN_QUERY_STATES = frozenset({
+    "PENDING", "RUNNING", "FAILED", "INTERRUPTED",
+    *_SUCCESSFUL_QUERY_STATES,
+    *_RECOVERABLE_QUERY_REASONS,
+})
+
+
+def derive_search_run_outcome(
+    query_statuses: tuple[str, ...] | list[str],
+    *,
+    persisted_result_count: int,
+    persisted_decision_count: int,
+    fatal_error: bool = False,
+) -> SearchRunOutcome:
+    """Derive one truthful terminal result from schema-v8 persisted evidence."""
+    statuses = tuple(str(status) for status in query_statuses)
+    unknown = sorted(set(statuses) - _KNOWN_QUERY_STATES)
+    if not statuses or unknown:
+        raise ValueError(
+            "Search run outcome requires a non-empty, known query ledger; "
+            f"unknown={unknown}"
+        )
+    if persisted_result_count < 0 or persisted_decision_count < 0:
+        raise ValueError("Persisted Search evidence counts cannot be negative")
+
+    completed_count = sum(
+        status in _SUCCESSFUL_QUERY_STATES for status in statuses
+    )
+    partial_evidence = bool(
+        completed_count or persisted_result_count or persisted_decision_count
+    )
+
+    if fatal_error or "FAILED" in statuses:
+        status = SearchRunStatus.FAILED
+        reason = SearchTerminationReason.FATAL_FAILURE
+    elif "INTERRUPTED" in statuses or "RUNNING" in statuses:
+        status = SearchRunStatus.INTERRUPTED
+        reason = SearchTerminationReason.OPERATOR_INTERRUPTED
+    else:
+        recoverable = next(
+            (item for item in statuses if item in _RECOVERABLE_QUERY_REASONS),
+            None,
+        )
+        incomplete = recoverable is not None or "PENDING" in statuses
+        if not incomplete:
+            status = SearchRunStatus.SUCCESS
+            reason = SearchTerminationReason.COMPLETE_QUERY_PLAN
+        else:
+            status = (
+                SearchRunStatus.PARTIAL
+                if partial_evidence else SearchRunStatus.INTERRUPTED
+            )
+            reason = (
+                _RECOVERABLE_QUERY_REASONS[recoverable]
+                if recoverable is not None
+                else SearchTerminationReason.INCOMPLETE_QUERY_PLAN
+            )
+
+    return SearchRunOutcome(
+        status=status,
+        termination_reason=reason,
+        query_statuses=statuses,
+        completed_query_count=completed_count,
+        persisted_result_count=persisted_result_count,
+        persisted_decision_count=persisted_decision_count,
+    )
 
 
 def classify_query_exception(error: BaseException) -> SearchQueryOutcome:

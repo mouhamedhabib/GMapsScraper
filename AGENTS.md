@@ -27,8 +27,8 @@ documents linked above are canonical when they disagree.
 ## Current task and navigation
 
 No implementation task is approved. GS-02 remediation design and
-**GS02-IMP-00** through **GS02-IMP-03** are complete. **GS02-IMP-04**, the
-truthful Search run-outcome and live-exit-semantics task, is the exact next
+**GS02-IMP-00** through **GS02-IMP-04** are complete. **GS02-IMP-05**, the
+transactional Search budget and registry-deduplication task, is the exact next
 proposed task and is pending operator approval. Do not begin it merely because
 it appears in the roadmap or design.
 

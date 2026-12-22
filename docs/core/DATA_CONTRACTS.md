@@ -38,6 +38,9 @@
 - A target-achieved `PARTIAL` with verified exports and recoverable query
   failures is reported as completion with warnings; compatibility exit status
   remains non-zero.
+- Search derives its terminal state from the durable ordered query ledger and
+  persisted results/decisions. A process-local target cannot establish
+  `SUCCESS`; non-success live CLI outcomes return non-zero.
 - `SUCCESS`, `PARTIAL`, and `FAILED` are not resumed. Only an explicitly
   eligible `INTERRUPTED` run may resume with exact stored configuration. A
   `PARTIAL` continuation uses a new approved run ID, explicit query subset, and

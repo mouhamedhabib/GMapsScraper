@@ -7,8 +7,10 @@ and registry-derived publication layer. Current source declares schema version
 8. It is stabilized for the guarded Maps path. GS02-IMP-02 now composes its v8
 lease, lifecycle, and identity primitives in the independent Search coordinator.
 GS02-IMP-03 also reuses its v8 query ledger, result telemetry, and query-decision
-links. Durable budgets, recovery, and Search-specific publication remain later
-tasks. Proposed v9/v10 additions are designs, not implemented schema versions.
+links. GS02-IMP-04 derives and applies Search terminal states from that durable
+evidence through the existing fenced lifecycle. Durable budgets, recovery, and
+Search-specific publication remain later tasks. Proposed v9/v10 additions are
+designs, not implemented schema versions.
 
 ## Core interfaces
 

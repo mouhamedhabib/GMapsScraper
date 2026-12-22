@@ -11,10 +11,11 @@ There are two distinct Google Search systems:
    [`JOB_SEARCH.md`](JOB_SEARCH.md).
 
 GS-01 completed an offline technical audit on 2026-12-21. Company discovery is
-implemented but is **NO-GO for independent production acceptance**. Its P0
-blockers are false-success completion after incomplete discovery, an inherited
-writer lease with no Search heartbeat, and process-local rather than durable
-acceptance budgets. See the canonical
+implemented but is **NO-GO for independent production acceptance**. Its audited
+P0 blockers were false-success completion after incomplete discovery, an
+inherited writer lease with no Search heartbeat, and process-local rather than
+durable acceptance budgets. IMP-02 and IMP-04 resolve the first two contracts;
+durable budgets remain pending. See the canonical
 [`GS-01 audit`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md) for evidence and phased
 remediation. GS-02 defines the remediation architecture and stable task
 sequence. GS02-IMP-00 freezes the audited P0 defects as offline expected-failure
@@ -22,7 +23,9 @@ contracts without remediating them. GS02-IMP-01 adds an independent query
 parser/default and exact schema-free run-configuration identity. GS02-IMP-02
 adds a Search-owned coordinator and resolves the missing-heartbeat defect for
 fresh runs. GS02-IMP-03 adds typed query outcomes and durable schema-v8 query,
-result, and decision-link telemetry. Do not infer Maps capabilities for Search.
+result, and decision-link telemetry. GS02-IMP-04 adds truthful run-outcome
+derivation and non-zero live CLI semantics. Do not infer Maps capabilities for
+Search.
 
 ## Confirmed implementation surface
 
@@ -33,8 +36,8 @@ Targeted source inspection confirms:
   incremental discovery, and CLI parsing.
 - `utils/search_run_config.py` provides the strict company Search query plan,
   raw-file and canonical-list digests, and versioned exact configuration hash.
-- `utils/search_query_outcomes.py` defines the typed query/discovery result
-  contract and fail-closed incomplete-discovery exception.
+- `utils/search_query_outcomes.py` defines typed query/discovery/run contracts,
+  durable-evidence run derivation, and fail-closed live exceptions.
 - Its CLI exposes legacy defaults plus registry/shadow/authoritative-related
   options.
 - `company_registry/search_authoritative.py` defines `search_observation()` and
@@ -91,17 +94,20 @@ profiles, cleanup, and resource implications.
   unique result keys/outcomes, and query-decision links are now durable.
 - Legitimate empty results are distinct from verification/consent aborts,
   timeout, network interruption, unexpected failure, and process interruption.
-  A known incomplete authoritative query cannot call `complete()`. IMP-04 still
-  owns full terminal run-status derivation and live CLI exit semantics.
+  Full query completion becomes `SUCCESS`; verified partial evidence plus a
+  recoverable stop becomes `PARTIAL`; recoverable stops without partial evidence
+  become `INTERRUPTED`; fatal failures become `FAILED`. Incomplete and failed
+  live modes return non-zero. A process-local limit cannot prove success before
+  IMP-05 persists transactional budgets.
 - The independent coordinator temporarily preserves the existing Maps-shaped
   finalization artifacts. This is not Search-specific verified publication and
   must not be used to claim Maps parity; IMP-10 owns that replacement.
 - Contact enrichment remains a separate CSV workflow rather than authoritative
   registry-linked evidence.
 - Filtering quality and current live Google behavior remain unmeasured.
-- GS02-IMP-00 through GS02-IMP-03 are complete. No later Search remediation,
+- GS02-IMP-00 through GS02-IMP-04 are complete. No later Search remediation,
   schema migration, live request, production operation, or hybrid work is
-  approved. GS02-IMP-04 is the exact next proposed task and awaits operator
+  approved. GS02-IMP-05 is the exact next proposed task and awaits operator
   approval.
 
 ## Relevant tests and documentation
@@ -109,6 +115,7 @@ profiles, cleanup, and resource implications.
 - `tests/test_google_search_discovery.py`
 - `tests/test_search_run_config.py`
 - `tests/test_search_query_ledger.py`
+- `tests/test_search_run_lifecycle.py`
 - `tests/test_search_authoritative_integration.py`
 - `tests/test_gs02_imp00_compatibility.py` (Maps compatibility locks and Search
   P0 remediation contracts)

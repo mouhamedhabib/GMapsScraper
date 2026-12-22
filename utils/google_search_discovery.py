@@ -54,10 +54,12 @@ from utils.search_run_config import (
     load_company_search_query_plan,
 )
 from utils.search_query_outcomes import (
+    SearchDiscoveryExecutionError,
     SearchDiscoveryIncompleteError,
     SearchDiscoveryResult,
     SearchQueryOutcome,
     SearchQueryResult,
+    SearchTerminationReason,
     classify_query_exception,
 )
 
@@ -642,6 +644,7 @@ def discover_companies(
         acceptance_budget = acceptance_budget or RunAcceptanceBudget(limit)
 
     driver = None
+    live_stop: SearchDiscoveryExecutionError | None = None
     resolution_cache = {}
     try:
         try:
@@ -649,8 +652,12 @@ def discover_companies(
         except Exception as error:
             if authoritative:
                 raise
-            print(f"[-] Browser unavailable: {type(error).__name__}: {error}")
-            return discoveries
+            raise SearchDiscoveryExecutionError(
+                SearchTerminationReason.FATAL_FAILURE,
+                discoveries,
+                exit_code=1,
+                error_type=type(error).__name__,
+            ) from error
         try:
             driver._google_result_url_cache = resolution_cache
         except Exception:
@@ -700,6 +707,12 @@ def discover_companies(
                             )
                             if authoritative:
                                 query_outcome = SearchQueryOutcome.VERIFICATION_ABORTED
+                            else:
+                                live_stop = SearchDiscoveryExecutionError(
+                                    SearchTerminationReason.VERIFICATION_ABORTED,
+                                    discoveries,
+                                    exit_code=2,
+                                )
                             should_stop_all = True
                             break
                         rows, should_stop = wait_for_manual_verification(
@@ -713,6 +726,12 @@ def discover_companies(
                         if should_stop:
                             if authoritative:
                                 query_outcome = SearchQueryOutcome.CONSENT_ABORTED
+                            else:
+                                live_stop = SearchDiscoveryExecutionError(
+                                    SearchTerminationReason.CONSENT_ABORTED,
+                                    discoveries,
+                                    exit_code=2,
+                                )
                             should_stop_all = True
                             break
 
@@ -888,7 +907,12 @@ def discover_companies(
                 raise
             except Exception as error:
                 if not authoritative:
-                    print(f"[-] Query failed ({query}): {type(error).__name__}: {error}")
+                    raise SearchDiscoveryExecutionError(
+                        SearchTerminationReason.FATAL_FAILURE,
+                        discoveries,
+                        exit_code=1,
+                        error_type=type(error).__name__,
+                    ) from error
                 else:
                     query_outcome = classify_query_exception(error)
                     query_error_type = type(error).__name__
@@ -919,7 +943,7 @@ def discover_companies(
             finally:
                 if authoritative and not propagating_failure:
                     authoritative_session.assert_heartbeat_healthy()
-            if authoritative and should_stop_all:
+            if should_stop_all:
                 break
             if query_index + 1 < len(queries) and delay:
                 sleep(delay)
@@ -938,6 +962,8 @@ def discover_companies(
         print(f"New companies added: {overall['new']}")
     if authoritative:
         return SearchDiscoveryResult(discoveries, tuple(query_results))
+    if live_stop is not None:
+        raise live_stop
     return discoveries
 
 
@@ -1001,28 +1027,37 @@ def run_search_discovery(
             authoritative_session=session,
             **discovery_options,
         )
+        run_outcome = None
         if session is not None:
             if not isinstance(discovery_result, SearchDiscoveryResult):
                 raise RuntimeError("Authoritative Search returned an untyped result")
-            if discovery_result.has_incomplete_query:
-                raise SearchDiscoveryIncompleteError(discovery_result)
             discoveries = discovery_result.discoveries
             query_results = discovery_result.query_results
+            run_outcome = session.derive_run_outcome()
+            export = session.finalize_outcome(run_outcome)
+            if not run_outcome.is_successful:
+                raise SearchDiscoveryIncompleteError(
+                    discovery_result, run_outcome,
+                )
         else:
             discoveries = discovery_result
             query_results = ()
-        export = session.complete() if session is not None else None
+            export = None
         return {
             "discoveries": discoveries,
             "authoritative_export": export,
             "run_configuration": configuration.canonical_payload,
             "run_configuration_hash": configuration.configuration_sha256,
             "query_results": query_results,
+            "run_outcome": run_outcome,
         }
-    except BaseException:
-        if session is not None:
+    except BaseException as error:
+        if session is not None and not session.closed:
             try:
-                session.fail()
+                fatal_error = not isinstance(error, (KeyboardInterrupt, SystemExit))
+                session.finalize_outcome(
+                    session.derive_run_outcome(fatal_error=fatal_error)
+                )
             except BaseException:
                 pass
         raise
@@ -1105,24 +1140,36 @@ def parse_arguments():
 
 def main():
     arguments = parse_arguments()
-    result = run_search_discovery(
-        discovery_mode=arguments.discovery_mode,
-        company_registry_shadow=arguments.company_registry_shadow,
-        registry_database=arguments.registry_database,
-        registry_run_id=arguments.registry_run_id,
-        authoritative_export_directory=arguments.authoritative_export_dir,
-        shadow_database=arguments.shadow_database,
-        shadow_report_directory=arguments.shadow_report_dir,
-        query_file=arguments.query_file,
-        output_path=arguments.output,
-        limit=arguments.limit,
-        delay=arguments.delay,
-        timeout=arguments.timeout,
-        windowed=arguments.windowed,
-        verbose=arguments.verbose,
-        rebuild=arguments.rebuild,
-        incremental=arguments.incremental,
-    )
+    try:
+        result = run_search_discovery(
+            discovery_mode=arguments.discovery_mode,
+            company_registry_shadow=arguments.company_registry_shadow,
+            registry_database=arguments.registry_database,
+            registry_run_id=arguments.registry_run_id,
+            authoritative_export_directory=arguments.authoritative_export_dir,
+            shadow_database=arguments.shadow_database,
+            shadow_report_directory=arguments.shadow_report_dir,
+            query_file=arguments.query_file,
+            output_path=arguments.output,
+            limit=arguments.limit,
+            delay=arguments.delay,
+            timeout=arguments.timeout,
+            windowed=arguments.windowed,
+            verbose=arguments.verbose,
+            rebuild=arguments.rebuild,
+            incremental=arguments.incremental,
+        )
+    except SearchDiscoveryIncompleteError as error:
+        if error.run_outcome is None:
+            raise
+        print(str(error), file=sys.stderr)
+        return error.run_outcome.exit_code
+    except SearchDiscoveryExecutionError as error:
+        print(str(error), file=sys.stderr)
+        return error.exit_code
+    except KeyboardInterrupt:
+        print("Authoritative Search interrupted by operator.", file=sys.stderr)
+        return 130
     discoveries = result["discoveries"]
     print(f"Unique company domains: {len(discoveries)}")
     if result["authoritative_export"] is not None:
@@ -1130,7 +1177,8 @@ def main():
         print(f"Manifest: {result['authoritative_export']['manifest']}")
     else:
         print(f"Output: {arguments.output}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

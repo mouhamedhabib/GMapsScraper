@@ -20,13 +20,14 @@ separate boundaries. The repository does not automatically send outreach.
   freezes the offline compatibility/defect baseline. IMP-01 adds the separate
   query parser/default and exact configuration identity; IMP-02 adds the
   Search-owned coordinator and writer-lease heartbeat over schema-v8 primitives;
-  IMP-03 adds the durable query/result ledger and typed query outcomes.
+  IMP-03 adds the durable query/result ledger and typed query outcomes; IMP-04
+  derives truthful terminal run states and non-zero incomplete/failure exits.
 - **Company Registry:** shared SQLite identity and evidence layer. Current code
   declares schema version 8; read-only reporting supports historical schema 6/7
   where explicitly implemented.
 - **Job Search:** separate Google Search path with its own SQLite state and
   workflow. It must not be conflated with company discovery.
-- **Next work:** proposed GS02-IMP-04 truthful Search run outcome and exit semantics,
+- **Next work:** proposed GS02-IMP-05 transactional Search budgets and registry-only deduplication,
   pending explicit operator approval. There is no approved implementation task.
 
 ## Main boundaries

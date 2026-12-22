@@ -191,7 +191,7 @@ class SearchQueryLedgerTests(TestCase):
             "SELECT status FROM discovery_runs WHERE run_id=?",
             ("durable-blocked",),
         )[0][0]
-        self.assertEqual(status, "FAILED")
+        self.assertEqual(status, "INTERRUPTED")
 
     def test_manual_verification_abort_is_typed_and_durable(self):
         with self.assertRaises(SearchDiscoveryIncompleteError) as raised:
