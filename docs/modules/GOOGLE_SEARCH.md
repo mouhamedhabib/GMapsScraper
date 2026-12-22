@@ -15,7 +15,7 @@ implemented but is **NO-GO for independent production acceptance**. Its audited
 P0 blockers were false-success completion after incomplete discovery, an
 inherited writer lease with no Search heartbeat, and process-local rather than
 durable acceptance budgets. IMP-02 and IMP-04 resolve the first two contracts;
-durable budgets remain pending. See the canonical
+IMP-05 resolves the durable-budget contract. See the canonical
 [`GS-01 audit`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md) for evidence and phased
 remediation. GS-02 defines the remediation architecture and stable task
 sequence. GS02-IMP-00 freezes the audited P0 defects as offline expected-failure
@@ -24,8 +24,10 @@ parser/default and exact schema-free run-configuration identity. GS02-IMP-02
 adds a Search-owned coordinator and resolves the missing-heartbeat defect for
 fresh runs. GS02-IMP-03 adds typed query outcomes and durable schema-v8 query,
 result, and decision-link telemetry. GS02-IMP-04 adds truthful run-outcome
-derivation and non-zero live CLI semantics. Do not infer Maps capabilities for
-Search.
+derivation and non-zero live CLI semantics. GS02-IMP-05 adds transactional
+global/per-query budgets and registry-only authoritative deduplication.
+GS02-IMP-06 adds exact eligible resume and atomic orphan reconciliation. Do
+not infer Maps capabilities for Search.
 
 ## Confirmed implementation surface
 
@@ -39,7 +41,7 @@ Targeted source inspection confirms:
 - `utils/search_query_outcomes.py` defines typed query/discovery/run contracts,
   durable-evidence run derivation, and fail-closed live exceptions.
 - Its CLI exposes legacy defaults plus registry/shadow/authoritative-related
-  options.
+  options, including an explicit interrupted-run resume ID.
 - `company_registry/search_authoritative.py` defines `search_observation()` and
   an independent `AuthoritativeSearchSession` coordinator that composes shared
   schema-v8 registry, lifecycle, and writer-lease primitives.
@@ -87,8 +89,16 @@ profiles, cleanup, and resource implications.
 ## Current acceptance boundary
 
 - Search reaches the schema-v8 shared resolver and cross-source identity logic.
-  Fresh runs now own heartbeat start, health checks, fenced transitions, and
-  lease release, but resume/orphan recovery remains unimplemented.
+  Fresh and eligible resumed runs own heartbeat start, health checks, fenced
+  transitions, and lease release. Resume requires an `INTERRUPTED` row with an
+  inactive lease and exact configuration hash, ordered ledger, budgets, and
+  eligible query states. `SUCCESS`, `PARTIAL`, `FAILED`, and direct expired
+  `RUNNING` takeover are rejected.
+- Search-only orphan reconciliation validates the same exact state in one
+  immediate transaction, protects active writers, converts stale `RUNNING`
+  queries and the run to `INTERRUPTED`, releases its recovery token, and is
+  idempotent when repeated. The operation remains programmatic until the
+  separately approved provider-authorization and release gates exist.
 - The IMP-01 configuration is validated before Search session/browser creation
   and its exact hash is persisted on the run. Ordered query rows, attempt states,
   unique result keys/outcomes, and query-decision links are now durable.
@@ -97,17 +107,21 @@ profiles, cleanup, and resource implications.
   Full query completion becomes `SUCCESS`; verified partial evidence plus a
   recoverable stop becomes `PARTIAL`; recoverable stops without partial evidence
   become `INTERRUPTED`; fatal failures become `FAILED`. Incomplete and failed
-  live modes return non-zero. A process-local limit cannot prove success before
-  IMP-05 persists transactional budgets.
+  live modes return non-zero. A durably exhausted global target can complete
+  successfully when no earlier query failure exists.
+- Exact global and optional per-query NEW limits are persisted at run creation.
+  Only a newly committed non-review `NEW/CREATE_COMPANY` transaction consumes
+  capacity; duplicates, known/updated entities, branches, and review outcomes do
+  not. Authoritative Search bypasses legacy CSV/domain deduplication.
 - The independent coordinator temporarily preserves the existing Maps-shaped
   finalization artifacts. This is not Search-specific verified publication and
   must not be used to claim Maps parity; IMP-10 owns that replacement.
 - Contact enrichment remains a separate CSV workflow rather than authoritative
   registry-linked evidence.
 - Filtering quality and current live Google behavior remain unmeasured.
-- GS02-IMP-00 through GS02-IMP-04 are complete. No later Search remediation,
+- GS02-IMP-00 through GS02-IMP-06 are complete. No later Search remediation,
   schema migration, live request, production operation, or hybrid work is
-  approved. GS02-IMP-05 is the exact next proposed task and awaits operator
+  approved. GS02-IMP-07 is the exact next proposed task and awaits operator
   approval.
 
 ## Relevant tests and documentation
@@ -116,6 +130,8 @@ profiles, cleanup, and resource implications.
 - `tests/test_search_run_config.py`
 - `tests/test_search_query_ledger.py`
 - `tests/test_search_run_lifecycle.py`
+- `tests/test_search_transactional_budget.py`
+- `tests/test_search_resume_recovery.py`
 - `tests/test_search_authoritative_integration.py`
 - `tests/test_gs02_imp00_compatibility.py` (Maps compatibility locks and Search
   P0 remediation contracts)

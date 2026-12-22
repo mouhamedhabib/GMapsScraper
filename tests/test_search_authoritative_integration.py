@@ -28,7 +28,6 @@ from company_registry.run_lifecycle import RunStateTransitionError
 from company_registry.storage import initialize_registry, open_registry
 from utils.google_search_discovery import run_search_discovery
 from utils.run_acceptance_budget import RunAcceptanceBudget
-from utils.search_query_outcomes import SearchDiscoveryIncompleteError
 
 
 STAMP = "2026-10-09T12:00:00+00:00"
@@ -187,8 +186,8 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         self.assertIn("new", outcomes)
         self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 1)
         self.assertEqual(
-            maps_budget.snapshot()["committed"]
-            + search_budget.snapshot()["committed"],
+            maps.budget_snapshot().committed_new
+            + search.budget_snapshot().committed_new,
             1,
         )
 
@@ -212,7 +211,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         self.assertEqual(branch.outcome, "branch")
         self.assertEqual(shared.outcome, "ambiguous")
         self.assertEqual(invalid.outcome, "quarantined")
-        self.assertEqual(budget.snapshot()["committed"], 1)
+        self.assertEqual(session.budget_snapshot().committed_new, 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM branches"), 1)
         session.complete()
@@ -228,8 +227,8 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         second = self.search_session("second")
         second_budget = RunAcceptanceBudget(1)
         self.assertEqual(second.resolve(observation, second_budget).outcome, "known")
-        self.assertEqual(first_budget.snapshot()["committed"], 1)
-        self.assertEqual(second_budget.snapshot()["committed"], 0)
+        self.assertEqual(first.budget_snapshot().committed_new, 1)
+        self.assertEqual(second.budget_snapshot().committed_new, 0)
 
         failing = self.search_session("failing")
         failing.adapter.commit = Mock(side_effect=RegistryUnavailableError("locked"))
@@ -242,7 +241,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         self.assertEqual(failed_budget.snapshot()["reserved"], 0)
         self.assertEqual(failed_budget.snapshot()["committed"], 0)
 
-    def test_process_local_limit_cannot_claim_durable_success(self):
+    def test_durable_global_target_can_complete_successfully(self):
         calls = []
 
         def fake_search(driver, query, limit, timeout, verbose=False, start=0):
@@ -255,23 +254,25 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         ), patch(
             "utils.google_search_discovery.discovery_timestamp", return_value=STAMP,
         ):
-            with self.assertRaises(SearchDiscoveryIncompleteError) as raised:
-                run_search_discovery(
-                    discovery_mode="authoritative",
-                    registry_database=self.database,
-                    registry_run_id="global-limit",
-                    authoritative_export_directory=self.exports,
-                    query_file=self.query,
-                    output_path=self.legacy_output,
-                    limit=1,
-                    delay=0,
-                    driver_factory=lambda windowed=False: Driver(),
-                )
+            result = run_search_discovery(
+                discovery_mode="authoritative",
+                registry_database=self.database,
+                registry_run_id="global-limit",
+                authoritative_export_directory=self.exports,
+                query_file=self.query,
+                output_path=self.legacy_output,
+                limit=1,
+                delay=0,
+                driver_factory=lambda windowed=False: Driver(),
+            )
         self.assertEqual(len(calls), 1)
-        self.assertEqual(raised.exception.run_outcome.status.value, "PARTIAL")
+        self.assertEqual(
+            result["run_outcome"].termination_reason.value,
+            "DURABLE_TARGET_REACHED",
+        )
         self.assertEqual(self.scalar(
             "SELECT status FROM discovery_runs WHERE run_id='global-limit'"
-        ), "PARTIAL")
+        ), "SUCCESS")
         self.assertFalse(self.legacy_output.exists())
 
     def test_invalid_registry_and_existing_cross_source_run_rejected_pre_browser(self):

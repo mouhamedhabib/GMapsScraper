@@ -8,9 +8,12 @@ and registry-derived publication layer. Current source declares schema version
 lease, lifecycle, and identity primitives in the independent Search coordinator.
 GS02-IMP-03 also reuses its v8 query ledger, result telemetry, and query-decision
 links. GS02-IMP-04 derives and applies Search terminal states from that durable
-evidence through the existing fenced lifecycle. Durable budgets, recovery, and
-Search-specific publication remain later tasks. Proposed v9/v10 additions are
-designs, not implemented schema versions.
+evidence through the existing fenced lifecycle. GS02-IMP-05 makes the existing
+v8 global/per-query budget transaction the sole Search acceptance authority.
+GS02-IMP-06 composes exact interrupted-run resume with a Search-only atomic
+orphan reconciler while preserving Maps resume defaults. Search-specific
+publication remains a later task. Proposed v9/v10 additions are designs, not
+implemented schema versions.
 
 ## Core interfaces
 
@@ -18,7 +21,7 @@ designs, not implemented schema versions.
 - Schema/lifecycle: `schema.py`, `storage.py`, `run_lifecycle.py`, `run_lease.py`.
 - Resolution: `normalization.py`, `resolver.py`, `repository.py`, `service.py`.
 - Source adapters: `maps_authoritative.py`, `search_authoritative.py`,
-  `discovery_adapter.py`.
+  `search_run_recovery.py`, `discovery_adapter.py`.
 - Qualification: `qualification.py` and immutable assessments.
 - Publication: `exports.py`, `export_recovery.py`, `unified_export.py`.
 - Read-only reporting: `email_reporting.py`, `query_observability.py`,

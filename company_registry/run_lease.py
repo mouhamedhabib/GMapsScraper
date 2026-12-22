@@ -1,4 +1,4 @@
-"""Transactional writer leases for resumable schema-v6 Maps runs."""
+"""Transactional writer leases for fenced schema-v8 discovery runs."""
 
 from __future__ import annotations
 
@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import monotonic
-from typing import Callable, TypeVar
+from typing import Callable, Collection, Sequence, TypeVar
 
 from company_registry.service import RunBudgetSnapshot, get_run_budget_snapshot
 from company_registry.storage import RegistryTimingCallback, open_registry
 
 
 _T = TypeVar("_T")
+_UNSET = object()
 
 
 class RunLeaseError(RuntimeError):
@@ -101,6 +102,10 @@ def acquire_resume_lease(
     expected_new_company_limit: int | None,
     lease_seconds: int,
     now: datetime | None = None,
+    expected_max_new_per_query: int | None | object = _UNSET,
+    expected_queries: Sequence[str] | None = None,
+    eligible_statuses: Collection[str] = ("RUNNING", "INTERRUPTED"),
+    eligible_query_statuses: Collection[str] | None = None,
 ) -> RecoveryCheckpoint:
     """Validate an explicit resume and atomically acquire/take over its lease."""
     if not owner.strip():
@@ -126,21 +131,59 @@ def acquire_resume_lease(
             raise RunResumeError(f"Run {run_id!r} configuration hash mismatch")
         if row["new_company_limit"] != expected_new_company_limit:
             raise RunResumeError(f"Run {run_id!r} NEW-company limit mismatch")
-        if row["status"] not in {"RUNNING", "INTERRUPTED"}:
+        allowed_statuses = frozenset(eligible_statuses)
+        if row["status"] not in allowed_statuses:
             raise RunResumeError(
                 f"Run {run_id!r} in {row['status']} state cannot resume"
             )
+        if (
+            expected_max_new_per_query is not _UNSET
+            and row["max_new_per_query"] != expected_max_new_per_query
+        ):
+            raise RunResumeError(
+                f"Run {run_id!r} per-query NEW-company limit mismatch"
+            )
+        if expected_queries is not None or eligible_query_statuses is not None:
+            query_rows = connection.execute(
+                """SELECT query_index, query_text, query_status
+                     FROM discovery_run_queries
+                    WHERE run_id=? ORDER BY query_index""",
+                (run_id,),
+            ).fetchall()
+            if expected_queries is not None:
+                expected_ledger = list(enumerate(expected_queries))
+                actual_ledger = [
+                    (item["query_index"], item["query_text"])
+                    for item in query_rows
+                ]
+                if actual_ledger != expected_ledger:
+                    raise RunResumeError(
+                        f"Run {run_id!r} durable query ledger mismatch"
+                    )
+            if eligible_query_statuses is not None:
+                allowed_query_statuses = frozenset(eligible_query_statuses)
+                invalid = sorted({
+                    item["query_status"] for item in query_rows
+                    if item["query_status"] not in allowed_query_statuses
+                })
+                if invalid:
+                    raise RunResumeError(
+                        f"Run {run_id!r} has ineligible query state(s): "
+                        + ", ".join(invalid)
+                    )
         if _active(row, now_text):
             raise ActiveRunLeaseError(
                 f"Run {run_id!r} has an active writer lease"
             )
-        connection.execute(
+        cursor = connection.execute(
             """UPDATE discovery_runs
                   SET status='RUNNING', finished_at=NULL, lease_owner=?,
                       lease_expires_at=?, heartbeat_at=?, updated_at=?
-                WHERE run_id=? AND status IN ('RUNNING', 'INTERRUPTED')""",
-            (owner, expires_text, now_text, now_text, run_id),
+                WHERE run_id=? AND status=?""",
+            (owner, expires_text, now_text, now_text, run_id, row["status"]),
         )
+        if cursor.rowcount != 1:
+            raise RunResumeError(f"Run {run_id!r} changed state during resume")
         checkpoint_row = connection.execute(
             """SELECT decision_id, created_at
                  FROM discovery_run_decisions

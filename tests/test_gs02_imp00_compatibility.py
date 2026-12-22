@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
-from unittest import TestCase, expectedFailure
+from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
 from company_registry.maps_authoritative import (
@@ -212,7 +212,6 @@ class SearchP0DefectReproductions(TestCase):
             connection.close()
         self.assertIsNone(owner)
 
-    @expectedFailure
     def test_p0_search_persists_global_acceptance_budget(self):
         with patch(
             "utils.google_search_discovery.search_query", return_value=([], ""),

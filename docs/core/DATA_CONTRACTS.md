@@ -42,7 +42,10 @@
   persisted results/decisions. A process-local target cannot establish
   `SUCCESS`; non-success live CLI outcomes return non-zero.
 - `SUCCESS`, `PARTIAL`, and `FAILED` are not resumed. Only an explicitly
-  eligible `INTERRUPTED` run may resume with exact stored configuration. A
+  eligible `INTERRUPTED` run with no active writer may resume after exact
+  configuration hash, ordered ledger, global/per-query budget, and query-state
+  validation. An expired Search `RUNNING` row cannot resume directly; atomic
+  orphan reconciliation must first convert stale work to `INTERRUPTED`. A
   `PARTIAL` continuation uses a new approved run ID, explicit query subset, and
   independently approved budgets.
 

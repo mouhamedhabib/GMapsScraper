@@ -26,7 +26,8 @@ preserve these rules.
     SQLite projection verification.
 13. Status is truthful. `PARTIAL` may be a verified completion with warnings,
     but it does not become `SUCCESS` and cannot be resumed. Only an eligible
-    `INTERRUPTED` run can resume with exact configuration.
+    `INTERRUPTED` run can resume with exact configuration. Search must reconcile
+    an expired `RUNNING` orphan to `INTERRUPTED` before resume.
 14. Backup claims require SQLite-level verification; file existence alone is
     insufficient.
 15. Production/shadow/local registries, historical datasets, backups, exports,

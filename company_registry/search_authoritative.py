@@ -42,10 +42,19 @@ from company_registry.query_observability import (
     start_query_attempt,
 )
 from company_registry.run_lifecycle import transition_run
-from company_registry.run_lease import heartbeat_run_lease, release_run_lease
+from company_registry.run_lease import (
+    RecoveryCheckpoint,
+    acquire_resume_lease,
+    heartbeat_run_lease,
+    release_run_lease,
+)
 from company_registry.service import (
     NewCompanyBudgetExhausted,
+    QueryBudgetSnapshot,
     QueryNewCompanyBudgetExhausted,
+    RunBudgetSnapshot,
+    get_query_budget_snapshot,
+    get_run_budget_snapshot,
 )
 from company_registry.shadow import DEFAULT_SHADOW_DATABASE
 from company_registry.storage import DEFAULT_DATABASE, open_registry
@@ -57,6 +66,16 @@ from utils.search_query_outcomes import (
 
 
 DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY = Path("data/authoritative_search")
+SEARCH_RESUMABLE_QUERY_STATES = frozenset({
+    "PENDING",
+    "COMPLETED",
+    "NO_RESULTS",
+    "VERIFICATION_ABORTED",
+    "CONSENT_ABORTED",
+    "NETWORK_INTERRUPTED",
+    "SEARCH_TIMEOUT",
+    "INTERRUPTED",
+})
 
 
 class UnsafeSearchAuthoritativePathError(ValueError):
@@ -162,7 +181,7 @@ class SearchAuthoritativeOutcome:
 
 
 class AuthoritativeSearchSession:
-    """Coordinate one fresh Search run by composing schema-v8 primitives."""
+    """Coordinate one fresh or explicitly resumed schema-v8 Search run."""
 
     def __init__(
         self,
@@ -171,13 +190,18 @@ class AuthoritativeSearchSession:
         *,
         run_configuration_hash: str,
         queries: tuple[str, ...] | list[str],
+        new_company_limit: int | None = None,
+        max_new_per_query: int | None = None,
         mode: str | DiscoveryMode = DiscoveryMode.AUTHORITATIVE_CANARY,
         run_id: str | None = None,
+        resume_run_id: str | None = None,
         lease_seconds: int = 120,
         heartbeat_interval_seconds: float = 40.0,
         lease_owner: str | None = None,
         now_provider: Callable[[], datetime] | None = None,
     ) -> None:
+        if run_id is not None and resume_run_id is not None:
+            raise ValueError("run_id and resume_run_id are mutually exclusive")
         parsed_mode = parse_discovery_mode(mode)
         if not parsed_mode.is_authoritative:
             raise ValueError("AuthoritativeSearchSession requires an authoritative mode")
@@ -185,6 +209,10 @@ class AuthoritativeSearchSession:
             raise ValueError("lease_seconds must be >= 1")
         if heartbeat_interval_seconds <= 0:
             raise ValueError("heartbeat_interval_seconds must be > 0")
+        if new_company_limit is not None and new_company_limit < 1:
+            raise ValueError("new_company_limit must be >= 1 when provided")
+        if max_new_per_query is not None and max_new_per_query < 1:
+            raise ValueError("max_new_per_query must be >= 1 when provided")
         if (
             len(run_configuration_hash) != 64
             or any(
@@ -205,9 +233,12 @@ class AuthoritativeSearchSession:
             export_directory,
             mode=self.mode,
         )
-        self.run_id = run_id or f"search-{uuid4()}"
+        self.is_resume = resume_run_id is not None
+        self.run_id = resume_run_id or run_id or f"search-{uuid4()}"
         self.run_configuration_hash = run_configuration_hash
         self.queries = normalized_queries
+        self.new_company_limit = new_company_limit
+        self.max_new_per_query = max_new_per_query
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.lease_owner = lease_owner or f"search-writer-{uuid4()}"
@@ -219,12 +250,32 @@ class AuthoritativeSearchSession:
         self.export_result: dict | None = None
         self.qualification_result: dict | None = None
         self.qualified_export_results: dict[str, dict] = {}
+        self.recovery_checkpoint: RecoveryCheckpoint | None = None
         self._closed = False
         self._heartbeat_stop = Event()
         self._heartbeat_thread: Thread | None = None
         self._heartbeat_error: BaseException | None = None
         self._heartbeat_lock = Lock()
-        self._create_run()
+        if self.is_resume:
+            self._resume_run()
+        else:
+            self._create_run()
+
+    def _resume_run(self) -> None:
+        """Atomically validate exact persisted state and acquire an eligible run."""
+        self.recovery_checkpoint = acquire_resume_lease(
+            self.database,
+            self.run_id,
+            self.lease_owner,
+            expected_config_hash=self.run_configuration_hash,
+            expected_new_company_limit=self.new_company_limit,
+            expected_max_new_per_query=self.max_new_per_query,
+            expected_queries=self.queries,
+            eligible_statuses=("INTERRUPTED",),
+            eligible_query_statuses=SEARCH_RESUMABLE_QUERY_STATES,
+            lease_seconds=self.lease_seconds,
+            now=self._now(),
+        )
 
     def _create_run(self) -> None:
         now_value = self._now()
@@ -239,19 +290,21 @@ class AuthoritativeSearchSession:
                 ).fetchone()
                 if exists is not None:
                     raise SearchRunExistsError(
-                        f"Run ID {self.run_id!r} already exists; Search resume is not "
-                        "implemented. Start with a new run ID."
+                        f"Run ID {self.run_id!r} already exists; use explicit "
+                        "resume_run_id only for an eligible interrupted Search run."
                     )
                 connection.execute(
                     """INSERT INTO discovery_runs
                        (run_id, run_type, status, started_at, created_at,
                         new_company_limit, max_new_per_query, run_config_hash,
                         lease_owner, lease_expires_at, heartbeat_at, updated_at)
-                       VALUES (?, 'SCRAPE', 'RUNNING', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)""",
+                       VALUES (?, 'SCRAPE', 'RUNNING', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         self.run_id,
                         now,
                         now,
+                        self.new_company_limit,
+                        self.max_new_per_query,
                         self.run_configuration_hash,
                         self.lease_owner,
                         expires,
@@ -403,6 +456,7 @@ class AuthoritativeSearchSession:
             persisted_result_count=persisted_result_count,
             persisted_decision_count=persisted_decision_count,
             fatal_error=fatal_error,
+            durable_target_reached=self.budget_snapshot().exhausted,
         )
 
     @property
@@ -481,20 +535,12 @@ class AuthoritativeSearchSession:
     def resolve(
         self,
         observation: IdentityObservation,
-        budget,
+        budget=None,
         *,
         query_index: int | None = None,
     ) -> SearchAuthoritativeOutcome:
-        """Preserve current Search resolution until durable budgets land in IMP-05."""
+        """Resolve transactionally; ``budget`` is compatibility-only, never authority."""
         self.assert_heartbeat_healthy()
-        preview = self.adapter.preview(observation)
-        possible_new = (
-            preview.resolution.classification is Classification.NEW
-            and preview.resolution.action is ResolutionAction.CREATE_COMPANY
-        )
-        reservation = budget.try_reserve() if possible_new else None
-        if possible_new and reservation is None:
-            return SearchAuthoritativeOutcome("limit", preview)
         try:
             decision = self.adapter.commit(
                 self.run_id,
@@ -502,14 +548,14 @@ class AuthoritativeSearchSession:
                 lease_owner=self.lease_owner,
                 query_index=query_index,
             )
-        except (NewCompanyBudgetExhausted, QueryNewCompanyBudgetExhausted):
-            if reservation is not None:
-                reservation.release()
-            return SearchAuthoritativeOutcome("limit", preview)
-        except BaseException:
-            if reservation is not None:
-                reservation.release()
-            raise
+        except QueryNewCompanyBudgetExhausted:
+            return SearchAuthoritativeOutcome(
+                "query_limit", self.adapter.preview(observation),
+            )
+        except NewCompanyBudgetExhausted:
+            return SearchAuthoritativeOutcome(
+                "limit", self.adapter.preview(observation),
+            )
 
         resolution = decision.resolution
         is_new = (
@@ -518,14 +564,7 @@ class AuthoritativeSearchSession:
             and not resolution.requires_review
         )
         if is_new and decision.newly_committed:
-            if reservation is None:
-                raise RegistryUnavailableError(
-                    "Authoritative Search decision became NEW without a reservation"
-                )
-            reservation.commit()
             return SearchAuthoritativeOutcome("new", decision)
-        if reservation is not None:
-            reservation.release()
         if is_new:
             return SearchAuthoritativeOutcome("same_run", decision)
         return SearchAuthoritativeOutcome(
@@ -542,6 +581,14 @@ class AuthoritativeSearchSession:
             }[resolution.classification],
             decision,
         )
+
+    def budget_snapshot(self) -> RunBudgetSnapshot:
+        """Read authoritative global NEW capacity directly from SQLite."""
+        return get_run_budget_snapshot(self.database, self.run_id)
+
+    def query_budget_snapshot(self, query_index: int) -> QueryBudgetSnapshot:
+        """Read authoritative per-query NEW capacity directly from SQLite."""
+        return get_query_budget_snapshot(self.database, self.run_id, query_index)
 
     def complete(
         self,

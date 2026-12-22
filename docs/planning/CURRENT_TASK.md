@@ -4,7 +4,7 @@
 
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
-on 2026-12-21; GS02-IMP-01 through GS02-IMP-04 completed on 2026-12-22. Google
+on 2026-12-21; GS02-IMP-01 through GS02-IMP-06 completed on 2026-12-22. Google
 Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
@@ -74,12 +74,35 @@ validation ran 149 tests successfully with only the non-durable-budget contract
 remaining an expected failure. No schema, dependency, browser, production, or
 Maps application change occurred.
 
+GS02-IMP-05 persists the exact global and optional per-query NEW limits on each
+fresh Search run and delegates acceptance to the existing schema-v8 immediate
+registry transaction. Entity/decision creation and per-query accounting now
+commit or roll back together; only a newly committed non-review
+`NEW/CREATE_COMPANY` consumes capacity. Process-local budget objects and legacy
+CSV/domain deduplication are not acceptance authorities. Durable target
+exhaustion can truthfully complete a run without executing remaining queries.
+Focused Search, registry-budget/observability, and Maps compatibility validation
+ran 163 tests successfully with no expected failures. No schema, dependency,
+browser, production, or Maps application change occurred.
+
+GS02-IMP-06 adds explicit Search resume only for an exact `INTERRUPTED` run.
+The schema-v8 resume transaction now validates the configuration hash, ordered
+query ledger, global/per-query limits, eligible query states, inactive lease,
+and durable checkpoint before reacquiring ownership. Successful query states
+are skipped, interrupted work is retried, and durable budgets and registry
+identity remain authoritative across restart. Search-only orphan reconciliation
+atomically fences an expired `RUNNING` row, marks stale `RUNNING` queries
+`INTERRUPTED`, transitions the run, and releases its recovery token; repeated
+exact reconciliation is idempotent. Focused Search/Registry/Maps validation ran
+82 tests successfully. The full offline suite passed 988 tests. No schema,
+dependency, browser, production, or Maps application change occurred.
+
 ## Proposed next task
 
-**GS02-IMP-05 — Wire transactional global/per-query Search budgets and
-registry-only production deduplication**, pending explicit operator approval.
-Later task IDs remain unapproved and must follow the dependency order in the
-GS-02 design.
+**GS02-IMP-07 — Add schema-v9 metadata/authorization/classification tables and
+the provider authorization gate**, pending explicit operator
+approval. Later task IDs remain unapproved and must follow the dependency order
+in the GS-02 design.
 
 ADR-01 Phase II remains gated until Search passes independent production
 acceptance. Google Maps remains protected and unchanged.

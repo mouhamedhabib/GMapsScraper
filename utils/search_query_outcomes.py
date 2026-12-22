@@ -36,6 +36,7 @@ class SearchTerminationReason(str, Enum):
     """Bounded explanation for a terminal Search run status."""
 
     COMPLETE_QUERY_PLAN = "COMPLETE_QUERY_PLAN"
+    DURABLE_TARGET_REACHED = "DURABLE_TARGET_REACHED"
     INCOMPLETE_QUERY_PLAN = "INCOMPLETE_QUERY_PLAN"
     VERIFICATION_ABORTED = "VERIFICATION_ABORTED"
     CONSENT_ABORTED = "CONSENT_ABORTED"
@@ -55,6 +56,7 @@ class SearchRunOutcome:
     completed_query_count: int
     persisted_result_count: int
     persisted_decision_count: int
+    durable_target_reached: bool = False
 
     @property
     def is_successful(self) -> bool:
@@ -163,6 +165,7 @@ def derive_search_run_outcome(
     persisted_result_count: int,
     persisted_decision_count: int,
     fatal_error: bool = False,
+    durable_target_reached: bool = False,
 ) -> SearchRunOutcome:
     """Derive one truthful terminal result from schema-v8 persisted evidence."""
     statuses = tuple(str(status) for status in query_statuses)
@@ -197,6 +200,13 @@ def derive_search_run_outcome(
         if not incomplete:
             status = SearchRunStatus.SUCCESS
             reason = SearchTerminationReason.COMPLETE_QUERY_PLAN
+        elif (
+            durable_target_reached
+            and recoverable is None
+            and "PENDING" in statuses
+        ):
+            status = SearchRunStatus.SUCCESS
+            reason = SearchTerminationReason.DURABLE_TARGET_REACHED
         else:
             status = (
                 SearchRunStatus.PARTIAL
@@ -215,6 +225,7 @@ def derive_search_run_outcome(
         completed_query_count=completed_count,
         persisted_result_count=persisted_result_count,
         persisted_decision_count=persisted_decision_count,
+        durable_target_reached=durable_target_reached,
     )
 
 

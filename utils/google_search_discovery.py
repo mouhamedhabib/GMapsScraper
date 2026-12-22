@@ -46,7 +46,6 @@ from company_registry.search_authoritative import (
     search_observation,
 )
 from company_registry.shadow import DEFAULT_REPORT_DIRECTORY, DEFAULT_SHADOW_DATABASE
-from utils.run_acceptance_budget import RunAcceptanceBudget
 from utils.search_run_config import (
     DEFAULT_COMPANY_SEARCH_QUERY_FILE,
     CompanySearchQueryPlan,
@@ -613,6 +612,7 @@ def discover_companies(
     shadow_observer=None,
     authoritative_session=None,
     acceptance_budget=None,
+    max_new_per_query=None,
     query_plan: CompanySearchQueryPlan | None = None,
 ):
     """Run all queries, merge unique domains, and checkpoint after each query."""
@@ -632,7 +632,7 @@ def discover_companies(
     overall = {
         "queries": 0, "inspected": 0, "known": 0, "same_run": 0,
         "new": 0, "updated": 0, "branch": 0, "ambiguous": 0,
-        "quarantined": 0, "limit": 0,
+        "quarantined": 0, "limit": 0, "query_limit": 0,
     }
     query_results: list[SearchQueryResult] = []
     if not queries or limit == 0:
@@ -640,9 +640,18 @@ def discover_companies(
             atomic_write_discoveries(output_path, discoveries)
             return discoveries
         return SearchDiscoveryResult(discoveries, tuple(query_results))
+    scheduled_queries = list(enumerate(queries))
     if authoritative:
-        acceptance_budget = acceptance_budget or RunAcceptanceBudget(limit)
-
+        if authoritative_session.budget_snapshot().exhausted:
+            return SearchDiscoveryResult(discoveries, tuple(query_results))
+        durable_statuses = authoritative_session.query_status_snapshot()
+        scheduled_queries = [
+            (query_index, query)
+            for query_index, query in scheduled_queries
+            if durable_statuses[query_index] not in {"COMPLETED", "NO_RESULTS"}
+        ]
+        if not scheduled_queries:
+            return SearchDiscoveryResult(discoveries, tuple(query_results))
     driver = None
     live_stop: SearchDiscoveryExecutionError | None = None
     resolution_cache = {}
@@ -662,7 +671,7 @@ def discover_companies(
             driver._google_result_url_cache = resolution_cache
         except Exception:
             pass
-        for query_index, query in enumerate(queries):
+        for scheduled_index, (query_index, query) in enumerate(scheduled_queries):
             if authoritative:
                 authoritative_session.assert_heartbeat_healthy()
                 authoritative_session.start_query(query_index)
@@ -676,7 +685,7 @@ def discover_companies(
                 query_stats = {
                     "inspected": 0, "known": 0, "same_run": 0, "new": 0,
                     "updated": 0, "branch": 0, "ambiguous": 0,
-                    "quarantined": 0, "limit": 0,
+                    "quarantined": 0, "limit": 0, "query_limit": 0,
                 }
                 page_start = 0
                 page_attempts = 0
@@ -684,6 +693,7 @@ def discover_companies(
                     max(100, limit * 10) if incremental or authoritative else limit
                 )
                 should_stop_all = False
+                should_stop_query = False
                 while (
                     query_stats["inspected"] < inspection_limit
                     and (not incremental or page_attempts * 10 < inspection_limit)
@@ -759,7 +769,6 @@ def discover_companies(
                             )
                             outcome = authoritative_session.resolve(
                                 observation,
-                                acceptance_budget,
                                 query_index=query_index,
                             )
                             authoritative_session.record_result_outcome(
@@ -775,10 +784,27 @@ def discover_companies(
                                 })
                                 if normalized is not None:
                                     discoveries.append(normalized)
-                            if acceptance_budget.committed_exhausted():
+                            if outcome.outcome == "limit":
                                 should_stop_all = True
                                 break
+                            if outcome.outcome == "query_limit":
+                                should_stop_query = True
+                                break
+                            if outcome.outcome == "new":
+                                if authoritative_session.budget_snapshot().exhausted:
+                                    should_stop_all = True
+                                    break
+                                if (
+                                    authoritative_session.max_new_per_query is not None
+                                    and authoritative_session.query_budget_snapshot(
+                                        query_index
+                                    ).exhausted
+                                ):
+                                    should_stop_query = True
+                                    break
                         if should_stop_all:
+                            break
+                        if should_stop_query:
                             break
                         if (
                             len(rows) < min(10, inspection_limit)
@@ -945,7 +971,7 @@ def discover_companies(
                     authoritative_session.assert_heartbeat_healthy()
             if should_stop_all:
                 break
-            if query_index + 1 < len(queries) and delay:
+            if scheduled_index + 1 < len(scheduled_queries) and delay:
                 sleep(delay)
     finally:
         if driver is not None:
@@ -973,6 +999,7 @@ def run_search_discovery(
     company_registry_shadow=False,
     registry_database=None,
     registry_run_id=None,
+    registry_resume_run_id=None,
     authoritative_export_directory=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
     shadow_database=DEFAULT_SHADOW_DATABASE,
     shadow_report_directory=DEFAULT_REPORT_DIRECTORY,
@@ -986,12 +1013,17 @@ def run_search_discovery(
         mode = DiscoveryMode.SHADOW
     if mode.is_authoritative and registry_database is None:
         raise ValueError("authoritative modes require --registry-database")
+    if registry_run_id is not None and registry_resume_run_id is not None:
+        raise ValueError(
+            "registry_run_id and registry_resume_run_id are mutually exclusive"
+        )
 
     query_file = discovery_options.get("query_file", DEFAULT_QUERY_FILE)
     configuration = build_search_run_configuration(
         query_file,
         discovery_mode=mode,
         new_company_limit=discovery_options.get("limit", 20),
+        max_new_per_query=discovery_options.get("max_new_per_query"),
         query_delay_seconds=discovery_options.get("delay", 3),
         result_timeout_seconds=discovery_options.get("timeout", 15),
         windowed=discovery_options.get("windowed", False),
@@ -1008,8 +1040,11 @@ def run_search_discovery(
             authoritative_export_directory,
             mode=mode,
             run_id=registry_run_id,
+            resume_run_id=registry_resume_run_id,
             run_configuration_hash=configuration.configuration_sha256,
             queries=configuration.query_plan.queries,
+            new_company_limit=configuration.new_company_limit,
+            max_new_per_query=configuration.max_new_per_query,
         )
     else:
         from company_registry.shadow import open_shadow_observer
@@ -1070,6 +1105,10 @@ def parse_arguments():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("-q", "--query-file", type=Path, default=DEFAULT_QUERY_FILE)
     parser.add_argument("-l", "--limit", type=int, default=20)
+    parser.add_argument(
+        "--max-new-per-query", type=int,
+        help="Maximum newly committed companies accepted for each query",
+    )
     parser.add_argument("--delay", type=float, default=3)
     parser.add_argument("--timeout", type=float, default=15)
     parser.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT)
@@ -1103,6 +1142,10 @@ def parse_arguments():
         help="New durable Search run ID; existing IDs are rejected",
     )
     parser.add_argument(
+        "--registry-resume-run-id",
+        help="Explicit eligible INTERRUPTED Search run ID to resume",
+    )
+    parser.add_argument(
         "--authoritative-export-dir", type=Path,
         default=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
         help="Isolated directory for SQLite-derived authoritative exports",
@@ -1122,6 +1165,8 @@ def parse_arguments():
         parser.error("--delay must be zero or greater")
     if arguments.timeout <= 0:
         parser.error("--timeout must be greater than zero")
+    if arguments.max_new_per_query is not None and arguments.max_new_per_query < 1:
+        parser.error("--max-new-per-query must be greater than zero")
     if not arguments.query_file.is_file():
         parser.error(f"query file not found: {arguments.query_file}")
     selected = arguments.discovery_mode or "legacy"
@@ -1135,6 +1180,10 @@ def parse_arguments():
     arguments.discovery_mode = parse_discovery_mode(selected)
     if arguments.discovery_mode.is_authoritative and not arguments.registry_database:
         parser.error("authoritative modes require --registry-database")
+    if arguments.registry_run_id and arguments.registry_resume_run_id:
+        parser.error(
+            "--registry-run-id and --registry-resume-run-id are mutually exclusive"
+        )
     return arguments
 
 
@@ -1146,12 +1195,16 @@ def main():
             company_registry_shadow=arguments.company_registry_shadow,
             registry_database=arguments.registry_database,
             registry_run_id=arguments.registry_run_id,
+            registry_resume_run_id=getattr(
+                arguments, "registry_resume_run_id", None,
+            ),
             authoritative_export_directory=arguments.authoritative_export_dir,
             shadow_database=arguments.shadow_database,
             shadow_report_directory=arguments.shadow_report_dir,
             query_file=arguments.query_file,
             output_path=arguments.output,
             limit=arguments.limit,
+            max_new_per_query=arguments.max_new_per_query,
             delay=arguments.delay,
             timeout=arguments.timeout,
             windowed=arguments.windowed,

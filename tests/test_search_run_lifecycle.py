@@ -176,6 +176,7 @@ class SearchRunLifecycleTests(TestCase):
             query_file=self.queries,
             output=self.root / "legacy.csv",
             limit=10,
+            max_new_per_query=None,
             delay=0,
             timeout=1,
             windowed=False,
