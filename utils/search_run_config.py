@@ -13,6 +13,7 @@ from company_registry.normalization import payload_hash
 
 DEFAULT_COMPANY_SEARCH_QUERY_FILE = Path("./search_company_queries.txt")
 SEARCH_RUN_CONFIGURATION_VERSION = "company-search-run-v1"
+DEFAULT_SEARCH_MAX_RUNTIME_SECONDS = 300
 
 
 class SearchQueryFileError(ValueError):
@@ -100,6 +101,8 @@ class SearchRunConfiguration:
     incremental: bool
     rebuild: bool
     max_new_per_query: int | None = None
+    maximum_pages_per_query: int | None = None
+    maximum_runtime_seconds: int = DEFAULT_SEARCH_MAX_RUNTIME_SECONDS
 
     def __post_init__(self) -> None:
         mode = parse_discovery_mode(self.discovery_mode)
@@ -110,6 +113,12 @@ class SearchRunConfiguration:
         object.__setattr__(
             self, "result_timeout_seconds", float(self.result_timeout_seconds),
         )
+        if self.maximum_pages_per_query is None:
+            object.__setattr__(
+                self,
+                "maximum_pages_per_query",
+                max(10, self.new_company_limit or 0),
+            )
         if not self.query_plan.queries:
             raise ValueError("query_plan must contain at least one query")
         if self.new_company_limit is not None and self.new_company_limit < 0:
@@ -120,6 +129,18 @@ class SearchRunConfiguration:
             raise ValueError("query_delay_seconds must be zero or greater")
         if self.result_timeout_seconds <= 0:
             raise ValueError("result_timeout_seconds must be greater than zero")
+        if (
+            isinstance(self.maximum_pages_per_query, bool)
+            or not isinstance(self.maximum_pages_per_query, int)
+            or self.maximum_pages_per_query < 1
+        ):
+            raise ValueError("maximum_pages_per_query must be at least one")
+        if (
+            isinstance(self.maximum_runtime_seconds, bool)
+            or not isinstance(self.maximum_runtime_seconds, int)
+            or self.maximum_runtime_seconds < 1
+        ):
+            raise ValueError("maximum_runtime_seconds must be a positive integer")
 
     @property
     def canonical_payload(self) -> dict[str, object]:
@@ -133,6 +154,8 @@ class SearchRunConfiguration:
             "discovery_mode": self.discovery_mode.value,
             "new_company_limit": self.new_company_limit,
             "max_new_per_query": self.max_new_per_query,
+            "maximum_pages_per_query": self.maximum_pages_per_query,
+            "maximum_runtime_seconds": self.maximum_runtime_seconds,
             "query_delay_seconds": self.query_delay_seconds,
             "result_timeout_seconds": self.result_timeout_seconds,
             "windowed": bool(self.windowed),
@@ -156,6 +179,8 @@ def build_search_run_configuration(
     incremental: bool,
     rebuild: bool,
     max_new_per_query: int | None = None,
+    maximum_pages_per_query: int | None = None,
+    maximum_runtime_seconds: int = DEFAULT_SEARCH_MAX_RUNTIME_SECONDS,
 ) -> SearchRunConfiguration:
     """Parse and bind the exact current company Search run inputs."""
     return SearchRunConfiguration(
@@ -163,6 +188,8 @@ def build_search_run_configuration(
         discovery_mode=discovery_mode,
         new_company_limit=new_company_limit,
         max_new_per_query=max_new_per_query,
+        maximum_pages_per_query=maximum_pages_per_query,
+        maximum_runtime_seconds=maximum_runtime_seconds,
         query_delay_seconds=query_delay_seconds,
         result_timeout_seconds=result_timeout_seconds,
         windowed=windowed,

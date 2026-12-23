@@ -53,6 +53,8 @@ def build_search_command(
     export_directory: str | Path = DEFAULT_SEARCH_EXPORTS,
     resume: bool = False,
     max_new_per_query: int | None = None,
+    max_pages_per_query: int | None = None,
+    max_runtime_seconds: int = 300,
     query_delay_seconds: float = 3,
     result_timeout_seconds: float = 15,
     windowed: bool = False,
@@ -71,6 +73,18 @@ def build_search_command(
         raise SearchReleaseError("--query-delay-seconds must be >= 0")
     if result_timeout_seconds <= 0:
         raise SearchReleaseError("--result-timeout-seconds must be > 0")
+    if max_pages_per_query is not None and (
+        isinstance(max_pages_per_query, bool)
+        or not isinstance(max_pages_per_query, int)
+        or max_pages_per_query < 1
+    ):
+        raise SearchReleaseError("--max-pages-per-query must be >= 1")
+    if (
+        isinstance(max_runtime_seconds, bool)
+        or not isinstance(max_runtime_seconds, int)
+        or max_runtime_seconds < 1
+    ):
+        raise SearchReleaseError("--max-runtime-seconds must be >= 1")
     if not run_id.strip():
         raise SearchReleaseError("--run-id must not be empty")
     if search_profile is not None and not windowed:
@@ -84,6 +98,7 @@ def build_search_command(
         "--limit", str(max_new),
         "--delay", str(query_delay_seconds),
         "--timeout", str(result_timeout_seconds),
+        "--max-runtime-seconds", str(max_runtime_seconds),
         "--discovery-mode", "authoritative",
         "--registry-database", str(_resolved(registry_path)),
         identifier, run_id,
@@ -95,6 +110,8 @@ def build_search_command(
     ]
     if max_new_per_query is not None:
         command.extend(["--max-new-per-query", str(max_new_per_query)])
+    if max_pages_per_query is not None:
+        command.extend(["--max-pages-per-query", str(max_pages_per_query)])
     if windowed:
         command.append("--windowed")
     if search_profile is not None:
@@ -195,6 +212,8 @@ def execute_search_release(
             discovery_mode="authoritative",
             new_company_limit=args.max_new,
             max_new_per_query=args.max_new_per_query,
+            maximum_pages_per_query=args.max_pages_per_query,
+            maximum_runtime_seconds=args.max_runtime_seconds,
             query_delay_seconds=args.query_delay_seconds,
             result_timeout_seconds=args.result_timeout_seconds,
             windowed=args.windowed,
@@ -222,6 +241,8 @@ def execute_search_release(
         query_file=query_file,
         max_new=args.max_new,
         max_new_per_query=args.max_new_per_query,
+        max_pages_per_query=args.max_pages_per_query,
+        max_runtime_seconds=args.max_runtime_seconds,
         query_delay_seconds=args.query_delay_seconds,
         result_timeout_seconds=args.result_timeout_seconds,
         run_id=args.run_id,
@@ -306,6 +327,8 @@ def build_parser() -> ArgumentParser:
         operation.add_argument("--query-file", required=True)
         operation.add_argument("--max-new", required=True, type=int)
         operation.add_argument("--max-new-per-query", type=int)
+        operation.add_argument("--max-pages-per-query", type=int)
+        operation.add_argument("--max-runtime-seconds", type=int, default=300)
         operation.add_argument("--query-delay-seconds", type=float, default=3)
         operation.add_argument("--result-timeout-seconds", type=float, default=15)
         operation.add_argument("--run-id", required=True)

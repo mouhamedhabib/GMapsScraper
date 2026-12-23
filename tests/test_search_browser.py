@@ -128,6 +128,28 @@ class SearchBrowserTests(TestCase):
         self.assertEqual(profiles, [profile, profile])
         self.assertFalse(profile.exists())
 
+    def test_runtime_deadline_prevents_browser_replacement(self):
+        now = [0.0]
+        driver = Mock()
+
+        def check_deadline():
+            if now[0] >= 5:
+                raise TimeoutError("runtime exhausted")
+
+        factory = Mock(return_value=driver)
+        session = SearchBrowserSession.for_injected_driver(
+            windowed=False,
+            driver_factory=factory,
+            deadline_checker=check_deadline,
+        )
+        with session:
+            now[0] = 5.0
+            with self.assertRaisesRegex(TimeoutError, "runtime exhausted"):
+                session.replace()
+
+        factory.assert_called_once_with(windowed=False)
+        driver.quit.assert_called_once_with()
+
     def test_persistent_profile_is_protected_and_exclusively_locked(self):
         profile = self.root / "persistent-profile"
         profile.mkdir(mode=0o700)

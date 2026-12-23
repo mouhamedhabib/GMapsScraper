@@ -55,6 +55,8 @@ class SearchReleaseTests(TestCase):
             query_file=str(self.query_file),
             max_new=3,
             max_new_per_query=None,
+            max_pages_per_query=10,
+            max_runtime_seconds=300,
             query_delay_seconds=0,
             result_timeout_seconds=15,
             run_id=run_id,
@@ -81,12 +83,16 @@ class SearchReleaseTests(TestCase):
             export_directory=args.export_directory,
             query_delay_seconds=0,
             result_timeout_seconds=15,
+            max_pages_per_query=1,
+            max_runtime_seconds=900,
         )
         self.assertIn("utils.google_search_discovery", command)
         self.assertEqual(command[command.index("--discovery-mode") + 1], "authoritative")
         self.assertIn("--registry-run-id", command)
         self.assertNotIn("--registry-resume-run-id", command)
         self.assertIn("--provider-authorization", command)
+        self.assertEqual(command[command.index("--max-pages-per-query") + 1], "1")
+        self.assertEqual(command[command.index("--max-runtime-seconds") + 1], "900")
         self.assertNotIn("maps.py", command)
 
     def test_invalid_authorization_fails_before_backup_or_runner(self):

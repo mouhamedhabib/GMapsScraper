@@ -175,11 +175,13 @@ class SearchBrowserSession:
         driver_builder: DriverBuilder = build_search_chrome_driver,
         version_reader: VersionReader = _read_executable_version,
         readiness_required: bool = True,
+        deadline_checker: Callable[[], None] | None = None,
     ) -> None:
         self.config = config
         self.driver_builder = driver_builder
         self.version_reader = version_reader
         self.readiness_required = readiness_required
+        self.deadline_checker = deadline_checker
         self.readiness: SearchBrowserReadiness | None = None
         self.driver = None
         self.replacements = 0
@@ -193,6 +195,7 @@ class SearchBrowserSession:
         *,
         windowed: bool,
         driver_factory: Callable[..., object],
+        deadline_checker: Callable[[], None] | None = None,
     ) -> "SearchBrowserSession":
         """Adapt an explicit offline provider without touching local binaries."""
         config = SearchBrowserConfig(windowed=windowed)
@@ -200,7 +203,16 @@ class SearchBrowserSession:
         def build(_config, _readiness, _profile):
             return driver_factory(windowed=windowed)
 
-        return cls(config, driver_builder=build, readiness_required=False)
+        return cls(
+            config,
+            driver_builder=build,
+            readiness_required=False,
+            deadline_checker=deadline_checker,
+        )
+
+    def _check_deadline(self) -> None:
+        if self.deadline_checker is not None:
+            self.deadline_checker()
 
     @property
     def profile_directory(self) -> Path | None:
@@ -247,6 +259,7 @@ class SearchBrowserSession:
         return profile
 
     def _create(self):
+        self._check_deadline()
         profile = self._profile_directory or self._prepare_profile()
         if self.readiness_required:
             if self.readiness is None:
@@ -263,13 +276,22 @@ class SearchBrowserSession:
                 0,
             )
         try:
-            return self.driver_builder(self.config, self.readiness, profile)
+            driver = self.driver_builder(self.config, self.readiness, profile)
         except SearchBrowserError:
             raise
         except Exception as error:
             raise SearchBrowserUnavailableError(
                 "Search Chrome driver is unavailable"
             ) from error
+        try:
+            self._check_deadline()
+        except BaseException:
+            try:
+                driver.quit()
+            except Exception:
+                pass
+            raise
+        return driver
 
     def __enter__(self) -> "SearchBrowserSession":
         try:
@@ -280,6 +302,7 @@ class SearchBrowserSession:
         return self
 
     def replace(self):
+        self._check_deadline()
         if self.replacements >= self.config.maximum_replacements:
             raise SearchBrowserUnavailableError(
                 "Search browser replacement limit is exhausted"
@@ -287,6 +310,7 @@ class SearchBrowserSession:
         self._quit_driver(suppress=False)
         self.replacements += 1
         self.driver = self._create()
+        self._check_deadline()
         return self.driver
 
     def _quit_driver(self, *, suppress: bool) -> None:

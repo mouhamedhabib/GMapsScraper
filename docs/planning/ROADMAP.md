@@ -20,7 +20,7 @@
 | 16 | GS02-IMP-11 guarded release, backup, and shared release lock | Complete | Maps/Search wrappers serialize by registry; Search preflight, verified backups, and publication checks pass offline regressions |
 | 17 | GS02-IMP-12 schema-v10 contact evidence and adapters | Complete | Authorized enrichment runs and immutable registry-linked contact observations pass offline regressions without changing discovery or Maps contracts |
 | 18 | GS02-IMP-13 explicit contact/combined exports and independent acceptance | Complete offline | Explicit enrichment-run selection, acceptance matrix, and current operator docs pass their documented criteria |
-| 19 | Independent Search acceptance/canary | Pending separate approval; not started | Offline matrix passes and a separate provider-authorized canary is approved and succeeds |
+| 19 | Independent Search acceptance/canary | Pending separate approval; page/runtime blockers fixed offline | Offline matrix passes and a separate provider-authorized canary is approved and succeeds |
 | 20 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
 | 21 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
 

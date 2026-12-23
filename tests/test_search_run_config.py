@@ -152,7 +152,7 @@ class SearchRunConfigurationTests(TestCase):
         )
         self.assertEqual(
             configuration.configuration_sha256,
-            "358042df79f8cdfd90acd7c1326d8e565d9689a4c29f33f9f01d031b92d48562",
+            "00c45979876d34623309518519b539a7cfaf843c298aaec65b4f2ea5bdebbb60",
         )
         self.assertEqual(configuration.canonical_payload["query_count"], 2)
         self.assertNotIn("source_path", configuration.canonical_payload)
@@ -176,9 +176,11 @@ class SearchRunConfigurationTests(TestCase):
             self.configuration(new_company_limit=6).configuration_sha256,
             self.configuration(query_delay_seconds=4).configuration_sha256,
             self.configuration(windowed=True).configuration_sha256,
+            self.configuration(maximum_pages_per_query=1).configuration_sha256,
+            self.configuration(maximum_runtime_seconds=900).configuration_sha256,
         }
 
-        self.assertEqual(len(candidates), 5)
+        self.assertEqual(len(candidates), 7)
         self.assertNotIn(original, candidates)
 
     def test_same_bytes_at_another_path_keep_the_same_configuration(self):

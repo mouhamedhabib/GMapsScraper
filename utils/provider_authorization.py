@@ -74,13 +74,6 @@ def _nonempty(document: Mapping[str, object], field: str) -> str:
     return value.strip()
 
 
-def _expected_pages(configuration: SearchRunConfiguration) -> int:
-    # Current authoritative discovery inspects at most max(100, limit * 10)
-    # results in ten-result pages. IMP-08 owns a stronger runtime lifecycle cap.
-    limit = configuration.new_company_limit or 0
-    return max(10, limit)
-
-
 def validate_provider_authorization_document(
     path: str | Path | None,
     *,
@@ -144,7 +137,8 @@ def validate_provider_authorization_document(
         "allowed_mode": configuration.discovery_mode.value,
         "windowed": configuration.windowed,
         "maximum_queries": configuration.query_plan.query_count,
-        "maximum_pages_per_query": _expected_pages(configuration),
+        "maximum_pages_per_query": configuration.maximum_pages_per_query,
+        "maximum_runtime_seconds": configuration.maximum_runtime_seconds,
         "new_company_limit": configuration.new_company_limit,
         "max_new_per_query": configuration.max_new_per_query,
         "allowed_provider_url_family": GOOGLE_SEARCH_URL_FAMILY,
@@ -161,10 +155,6 @@ def validate_provider_authorization_document(
     authorization_id = _nonempty(document, "authorization_id")
     approval_reference = _nonempty(document, "approval_reference")
     policy_reference = _nonempty(document, "policy_reference")
-    runtime_limit = document.get("maximum_runtime_seconds")
-    if isinstance(runtime_limit, bool) or not isinstance(runtime_limit, int) or runtime_limit < 1:
-        raise ProviderAuthorizationError("maximum_runtime_seconds must be a positive integer")
-
     issued = _timestamp(document.get("issued_at"), "issued_at")
     expires = _timestamp(document.get("expires_at"), "expires_at")
     current = now or datetime.now(timezone.utc)

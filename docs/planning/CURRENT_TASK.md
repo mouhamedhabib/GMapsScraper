@@ -8,6 +8,15 @@ on 2026-12-21; GS02-IMP-01 through GS02-IMP-08 completed on 2026-12-22;
 GS02-IMP-09 through GS02-IMP-13 completed on 2026-12-23. Google
 Search remains **NO-GO** for independent production acceptance.
 
+GS03-FIX-01 and GS03-FIX-02 completed offline on 2026-12-23. Company Search
+now persists and exactly authorizes an explicit maximum page count per query
+and total invocation runtime, and enforces both across page continuation and
+browser creation/replacement. The guarded and module CLIs expose
+`--max-pages-per-query` and `--max-runtime-seconds`. Focused Search lifecycle,
+resume, release, publication, and Maps compatibility validation passed 82
+tests. No live request, browser launch, production mutation, migration,
+dependency change, commit, or push occurred.
+
 No further implementation task is approved. Do not change source/tests/schema,
 launch a browser, make live requests, mutate production, or begin hybrid work
 without a new explicit task.
@@ -196,7 +205,8 @@ No canary is authorized. A separately approved canary must use an operator-
 selected disposable or verified production-compatible registry, verified
 pre-run backup, approved query/configuration/budgets, exact unexpired provider
 authorization, explicit compatible Chrome/ChromeDriver paths, isolated export
-destination, and the guarded `search_release.py` wrapper. Acceptance requires a
+destination, explicit page/runtime limits, and the guarded `search_release.py`
+wrapper. Acceptance requires a
 `SUCCESS` registry state, verified `search-discovery-v1` publication, verified
 post-run backup, no lock/lease/integrity failure, and operator review of
 accepted/review/rejected classifier evidence. Any non-success, mismatch,

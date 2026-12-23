@@ -97,6 +97,11 @@ These facts establish code presence, not a current production-readiness claim.
 - Module CLI: `python -m utils.google_search_discovery`.
 - Guarded release CLI: `python search_release.py run|resume`; this interface
   does not itself authorize a live operation.
+- Both CLIs expose `--max-pages-per-query` and `--max-runtime-seconds`. The
+  values are persisted in the canonical run configuration, matched exactly by
+  provider authorization, and enforced with a monotonic invocation deadline.
+  Omitting the page flag preserves the prior effective ceiling; runtime
+  defaults to 300 seconds.
 - Company Search now defaults to `search_company_queries.txt`; Maps remains on
   `queries.txt` and job discovery remains on `google_queries.txt`. No operator
   query list is seeded or approved by this change, so supply an explicit file.
@@ -178,7 +183,8 @@ provider authorization. A live driver handshake remains unperformed.
   never overwrites differing content, and leaves database status unchanged.
 - Guarded Search release requires an existing schema-v9-or-newer non-protected registry,
   exact START/RESUME authorization, safe isolated exports, compatible explicit
-  Chrome/driver readiness, and a verified pre-run backup. The shared registry
+  Chrome/driver readiness, explicit authorized page/runtime ceilings, and a
+  verified pre-run backup. The shared registry
   lock remains held through subprocess completion, verified `SUCCESS`
   publication, and the verified post-run backup. Contention fails before backup
   or browser/database mutation; process death releases kernel ownership.

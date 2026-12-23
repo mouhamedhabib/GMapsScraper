@@ -119,6 +119,20 @@ class SearchProviderAuthorizationTests(TestCase):
         with self.assertRaisesRegex(ProviderAuthorizationError, "maximum_queries"):
             run_search_discovery(provider_authorization_document=path, **common)
         document["maximum_queries"] -= 1
+        document["maximum_pages_per_query"] += 1
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaisesRegex(
+            ProviderAuthorizationError, "maximum_pages_per_query",
+        ):
+            run_search_discovery(provider_authorization_document=path, **common)
+        document["maximum_pages_per_query"] -= 1
+        document["maximum_runtime_seconds"] += 1
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaisesRegex(
+            ProviderAuthorizationError, "maximum_runtime_seconds",
+        ):
+            run_search_discovery(provider_authorization_document=path, **common)
+        document["maximum_runtime_seconds"] -= 1
         document["operation"] = "WEBSITE_CONTACT_ENRICHMENT"
         path.write_text(json.dumps(document), encoding="utf-8")
         with self.assertRaisesRegex(ProviderAuthorizationError, "operation"):

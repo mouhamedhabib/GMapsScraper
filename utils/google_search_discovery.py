@@ -26,9 +26,10 @@ from csv import DictReader, DictWriter
 from os import replace
 from pathlib import Path
 from re import IGNORECASE, compile
+from select import select
 import sys
 from tempfile import NamedTemporaryFile
-from time import sleep
+from time import monotonic, sleep
 from urllib.parse import quote_plus, unquote_plus, urlsplit
 
 if __package__ in {None, ""}:  # Preserve the documented direct-script CLI.
@@ -82,6 +83,24 @@ from utils.search_browser import (
     config_with_windowed,
     preflight_search_browser,
 )
+
+
+class SearchRuntimeDeadlineExceeded(TimeoutError):
+    """The exact authorized Search invocation runtime has been exhausted."""
+
+
+def _read_console_input_before_deadline(prompt: str, timeout: float) -> str:
+    """Read one console line without waiting beyond the authorized deadline."""
+    if timeout <= 0:
+        raise SearchRuntimeDeadlineExceeded("Search runtime limit exhausted")
+    print(prompt, end="", flush=True)
+    readable, _, _ = select([sys.stdin], [], [], timeout)
+    if not readable:
+        raise SearchRuntimeDeadlineExceeded("Search runtime limit exhausted")
+    value = sys.stdin.readline()
+    if value == "":
+        raise EOFError
+    return value.rstrip("\n")
 
 try:
     from utils.build_leads import clean_value, website_domain
@@ -599,13 +618,18 @@ def wait_for_manual_verification(
     input_function=None,
     checkpoint_function=None,
     result_reader=None,
+    deadline_checker=None,
+    deadline_remaining=None,
 ):
     """Wait for explicit confirmation while a person clears verification."""
+    supplied_input_function = input_function
     input_function = input_function or input
     checkpoint_function = checkpoint_function or (
         lambda: atomic_write_discoveries(output_path, discoveries)
     )
     result_reader = result_reader or read_current_search_results
+    deadline_checker = deadline_checker or (lambda: None)
+    deadline_checker()
     checkpoint_function()
     print("[!] Google verification required.")
     print("[!] Solve the CAPTCHA / verification manually in the Chrome window.")
@@ -613,8 +637,14 @@ def wait_for_manual_verification(
     print("[!] Type q then ENTER to abort safely.")
 
     while True:
+        deadline_checker()
         try:
-            choice = input_function("Press ENTER to continue, or q to quit: ").strip().lower()
+            prompt = "Press ENTER to continue, or q to quit: "
+            choice = (
+                _read_console_input_before_deadline(prompt, deadline_remaining())
+                if supplied_input_function is None and deadline_remaining is not None
+                else input_function(prompt)
+            ).strip().lower()
         except (EOFError, KeyboardInterrupt):
             print("\n[!] Manual verification aborted; saved current progress.")
             checkpoint_function()
@@ -628,6 +658,7 @@ def wait_for_manual_verification(
             print("[!] Enter q to quit, or press ENTER after completing verification.")
             continue
 
+        deadline_checker()
         blocked_marker = blocked_search_page(driver)
         if blocked_marker:
             checkpoint_function()
@@ -641,6 +672,7 @@ def wait_for_manual_verification(
             timeout,
             verbose=verbose,
         )
+        deadline_checker()
         if blocked_marker:
             checkpoint_function()
             print(f"[!] Google verification is still present ({blocked_marker}).")
@@ -667,6 +699,10 @@ def discover_companies(
     max_new_per_query=None,
     query_plan: CompanySearchQueryPlan | None = None,
     browser_config: SearchBrowserConfig | None = None,
+    max_pages_per_query=None,
+    max_runtime_seconds=300,
+    monotonic_clock=monotonic,
+    sleep_function=sleep,
 ):
     """Run all queries, merge unique domains, and checkpoint after each query."""
     query_file = Path(query_file)
@@ -674,6 +710,34 @@ def discover_companies(
     query_plan = query_plan or load_company_search_query_plan(query_file)
     queries = list(query_plan.queries)
     authoritative = authoritative_session is not None
+    effective_max_pages = (
+        max_pages_per_query
+        if max_pages_per_query is not None
+        else max(10, limit or 0)
+    )
+    if (
+        isinstance(effective_max_pages, bool)
+        or not isinstance(effective_max_pages, int)
+        or effective_max_pages < 1
+    ):
+        raise ValueError("max_pages_per_query must be at least one")
+    if (
+        isinstance(max_runtime_seconds, bool)
+        or not isinstance(max_runtime_seconds, int)
+        or max_runtime_seconds < 1
+    ):
+        raise ValueError("max_runtime_seconds must be a positive integer")
+    runtime_deadline = monotonic_clock() + max_runtime_seconds
+
+    def check_runtime_deadline() -> None:
+        if monotonic_clock() >= runtime_deadline:
+            raise SearchRuntimeDeadlineExceeded(
+                f"Search runtime limit of {max_runtime_seconds} seconds exhausted"
+            )
+
+    def remaining_runtime() -> float:
+        check_runtime_deadline()
+        return runtime_deadline - monotonic_clock()
     classifier_version = (
         authoritative_session.provider_authorization.classifier_version
         if authoritative else None
@@ -713,10 +777,12 @@ def discover_companies(
         browser = SearchBrowserSession.for_injected_driver(
             windowed=windowed,
             driver_factory=driver_factory,
+            deadline_checker=check_runtime_deadline,
         )
     else:
         browser = SearchBrowserSession(
             config_with_windowed(browser_config, windowed=windowed),
+            deadline_checker=check_runtime_deadline,
         )
     driver = None
     live_stop: SearchDiscoveryExecutionError | None = None
@@ -757,6 +823,7 @@ def discover_companies(
             query_error_type = None
             durable_result_identities: set[str] = set()
             try:
+                check_runtime_deadline()
                 query_stats = {
                     "inspected": 0, "known": 0, "same_run": 0, "new": 0,
                     "updated": 0, "branch": 0, "ambiguous": 0,
@@ -773,16 +840,20 @@ def discover_companies(
                 while (
                     query_stats["inspected"] < inspection_limit
                     and (not incremental or page_attempts * 10 < inspection_limit)
+                    and page_attempts < effective_max_pages
                 ):
+                    check_runtime_deadline()
                     page_attempts += 1
                     page_limit = (
                         min(10, inspection_limit - query_stats["inspected"])
                         if incremental or authoritative else limit
                     )
+                    page_timeout = min(timeout, remaining_runtime())
                     rows, blocked_marker = search_query(
                         driver, query, page_limit,
-                        timeout, verbose=verbose, start=page_start,
+                        page_timeout, verbose=verbose, start=page_start,
                     )
+                    check_runtime_deadline()
                     if blocked_marker:
                         if not authoritative:
                             atomic_write_discoveries(output_path, discoveries)
@@ -802,12 +873,14 @@ def discover_companies(
                             should_stop_all = True
                             break
                         rows, should_stop = wait_for_manual_verification(
-                            driver, query, page_limit, timeout,
+                            driver, query, page_limit, page_timeout,
                             output_path, discoveries, verbose=verbose,
                             input_function=input_function,
                             checkpoint_function=(
                                 (lambda: None) if authoritative else None
                             ),
+                            deadline_checker=check_runtime_deadline,
+                            deadline_remaining=remaining_runtime,
                         )
                         if should_stop:
                             if authoritative:
@@ -833,6 +906,7 @@ def discover_companies(
                                 continue
                             break
                         for row in rows:
+                            check_runtime_deadline()
                             if query_stats["inspected"] >= inspection_limit:
                                 break
                             query_stats["inspected"] += 1
@@ -949,6 +1023,7 @@ def discover_companies(
                             continue
                         break
                     for row in rows:
+                        check_runtime_deadline()
                         if query_stats["inspected"] >= inspection_limit:
                             break
                         query_stats["inspected"] += 1
@@ -1047,6 +1122,13 @@ def discover_companies(
                 raise
             except Exception as error:
                 if not authoritative:
+                    if isinstance(error, SearchRuntimeDeadlineExceeded):
+                        raise SearchDiscoveryExecutionError(
+                            SearchTerminationReason.SEARCH_TIMEOUT,
+                            discoveries,
+                            exit_code=3,
+                            error_type=type(error).__name__,
+                        ) from error
                     raise SearchDiscoveryExecutionError(
                         SearchTerminationReason.FATAL_FAILURE,
                         discoveries,
@@ -1086,7 +1168,11 @@ def discover_companies(
             if should_stop_all:
                 break
             if scheduled_index + 1 < len(scheduled_queries) and delay:
-                sleep(delay)
+                remaining = runtime_deadline - monotonic_clock()
+                if remaining <= 0:
+                    check_runtime_deadline()
+                sleep_function(min(delay, remaining))
+                check_runtime_deadline()
     finally:
         browser.__exit__(*sys.exc_info())
     if incremental:
@@ -1135,6 +1221,8 @@ def run_search_discovery(
         discovery_mode=mode,
         new_company_limit=discovery_options.get("limit", 20),
         max_new_per_query=discovery_options.get("max_new_per_query"),
+        maximum_pages_per_query=discovery_options.get("max_pages_per_query"),
+        maximum_runtime_seconds=discovery_options.get("max_runtime_seconds", 300),
         query_delay_seconds=discovery_options.get("delay", 3),
         result_timeout_seconds=discovery_options.get("timeout", 15),
         windowed=discovery_options.get("windowed", False),
@@ -1238,6 +1326,7 @@ def run_search_discovery(
                         SystemExit,
                         SearchBrowserReadinessError,
                         SearchBrowserUnavailableError,
+                        SearchRuntimeDeadlineExceeded,
                     ),
                 )
                 session.finalize_outcome(
@@ -1261,6 +1350,8 @@ def parse_arguments():
     )
     parser.add_argument("--delay", type=float, default=3)
     parser.add_argument("--timeout", type=float, default=15)
+    parser.add_argument("--max-pages-per-query", type=int)
+    parser.add_argument("--max-runtime-seconds", type=int, default=300)
     parser.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--windowed", action="store_true")
     parser.add_argument(
@@ -1335,6 +1426,10 @@ def parse_arguments():
         parser.error("--delay must be zero or greater")
     if arguments.timeout <= 0:
         parser.error("--timeout must be greater than zero")
+    if arguments.max_pages_per_query is not None and arguments.max_pages_per_query < 1:
+        parser.error("--max-pages-per-query must be greater than zero")
+    if arguments.max_runtime_seconds < 1:
+        parser.error("--max-runtime-seconds must be greater than zero")
     if arguments.search_profile is not None and not arguments.windowed:
         parser.error("--search-profile requires --windowed")
     if arguments.max_new_per_query is not None and arguments.max_new_per_query < 1:
@@ -1391,6 +1486,8 @@ def main():
             max_new_per_query=arguments.max_new_per_query,
             delay=arguments.delay,
             timeout=arguments.timeout,
+            max_pages_per_query=getattr(arguments, "max_pages_per_query", None),
+            max_runtime_seconds=getattr(arguments, "max_runtime_seconds", 300),
             windowed=arguments.windowed,
             verbose=arguments.verbose,
             rebuild=arguments.rebuild,
@@ -1417,6 +1514,9 @@ def main():
     except SearchBrowserError as error:
         print(f"Google Search browser interrupted: {error}", file=sys.stderr)
         return 1 if isinstance(error, SearchBrowserCleanupError) else 3
+    except SearchRuntimeDeadlineExceeded as error:
+        print(f"Google Search runtime interrupted: {error}", file=sys.stderr)
+        return 3
     except KeyboardInterrupt:
         print("Authoritative Search interrupted by operator.", file=sys.stderr)
         return 130

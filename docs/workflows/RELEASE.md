@@ -40,8 +40,9 @@ examples in `LOCAL_USAGE.md` and phase preflights do not grant approval.
 
 `search_release.py` is the guarded company Search path for an existing schema-v9
 non-protected registry. It requires exact START/RESUME provider authorization,
-safe isolated paths, explicit compatible browser components, a verified pre-run
-backup, verified `SUCCESS` publication, and a verified post-run backup. Its
+safe isolated paths, explicit compatible browser components, exact positive
+`--max-pages-per-query` and `--max-runtime-seconds` controls, a verified
+pre-run backup, verified `SUCCESS` publication, and a verified post-run backup. Its
 presence does not approve a live operation or production mutation. A future
 canary still requires separate task-specific operator approval and an unexpired
 exact-scope authorization document.
