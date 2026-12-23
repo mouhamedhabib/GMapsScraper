@@ -39,6 +39,9 @@ GS02-IMP-10 replaces Maps-shaped finalization with Search-owned manifest-last
 publication and adds fenced `FINALIZING` plus read-only terminal export recovery.
 GS02-IMP-11 adds the guarded Search release wrapper, verified pre/post backups,
 explicit browser readiness, and registry-level serialization shared with Maps.
+GS02-IMP-12 adds schema-v10 independently authorized contact-enrichment runs,
+append-only company/discovery/enrichment-linked contact observations, and
+fail-closed optional adapters for direct-site and Google fallback enrichment.
 
 ## Confirmed implementation surface
 
@@ -70,6 +73,11 @@ Targeted source inspection confirms:
   safe paths, browser readiness, backups, terminal status, and Search publication.
 - `company_registry/production_lock.py` provides the non-blocking shared release
   lock used by both guarded source wrappers.
+- `company_registry/contact_evidence.py` provides schema-v10 enrichment-run
+  lifecycle, immutable cohort identity, append-only contact evidence, and the
+  explicit-identity adapters used by both enrichment methods.
+- `utils/contact_authorization.py` validates exact operation/provider/run/configuration/
+  cohort authorization before a contact-enrichment run is created.
 - `company_registry/PHASE_3C2.md` records an older offline authoritative Search
   contract and shared cross-source resolution evidence.
 - Focused tests include `tests/test_google_search_discovery.py` and
@@ -161,20 +169,23 @@ provider authorization. A live driver handshake remains unperformed.
   and verify it before deriving the durable terminal outcome. Recovery from an
   already terminal `SUCCESS`/`PARTIAL` run requires an explicit new destination,
   never overwrites differing content, and leaves database status unchanged.
-- Guarded Search release requires an existing schema-v9 non-protected registry,
+- Guarded Search release requires an existing schema-v9-or-newer non-protected registry,
   exact START/RESUME authorization, safe isolated exports, compatible explicit
   Chrome/driver readiness, and a verified pre-run backup. The shared registry
   lock remains held through subprocess completion, verified `SUCCESS`
   publication, and the verified post-run backup. Contention fails before backup
   or browser/database mutation; process death releases kernel ownership.
-- Contact enrichment remains a separate CSV workflow rather than authoritative
-  registry-linked evidence.
+- Contact enrichment remains independently authorized and cannot change its
+  source discovery run. On schema v10, direct-site and Google fallback adapters
+  can append immutable company-linked evidence; legacy CSV execution remains
+  unchanged when no adapter is supplied. Contact/combined export selection is
+  not implemented until the separately approved IMP-13.
 - Official-site precision and current live Google behavior remain unmeasured;
   no live corpus was used. Only explicit title/domain brand evidence is accepted,
   with ambiguous plausible sites routed to review.
-- GS02-IMP-00 through GS02-IMP-11 are complete. No later Search remediation,
+- GS02-IMP-00 through GS02-IMP-12 are complete. No later Search remediation,
   schema migration, live request, production operation, or hybrid work is
-  approved. GS02-IMP-12 is the exact next proposed task and awaits operator
+  approved. GS02-IMP-13 is the exact next proposed task and awaits operator
   approval.
 
 ## Relevant tests and documentation
@@ -196,6 +207,8 @@ provider authorization. A live driver handshake remains unperformed.
   P0 remediation contracts)
 - `tests/test_search_email_fallback.py` (downstream fallback, not discovery
   equivalence)
+- `tests/test_enrich_search_emails.py`
+- `tests/test_contact_evidence.py`
 - [`../audits/GS-01_GOOGLE_SEARCH_AUDIT.md`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md)
   (current findings, evidence, and recommendation)
 - [`../planning/GS-02_REMEDIATION_DESIGN.md`](../planning/GS-02_REMEDIATION_DESIGN.md)

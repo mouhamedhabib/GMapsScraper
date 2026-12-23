@@ -5,7 +5,7 @@
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
 on 2026-12-21; GS02-IMP-01 through GS02-IMP-08 completed on 2026-12-22;
-GS02-IMP-09 through GS02-IMP-11 completed on 2026-12-23. Google
+GS02-IMP-09 through GS02-IMP-12 completed on 2026-12-23. Google
 Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
@@ -160,16 +160,30 @@ through execution, artifact verification, and successful post-backup; Maps
 command construction is unchanged. Crash release and stale lock-file semantics,
 two-process/cross-source contention, exact backup order, isolated end-to-end
 Search publication, and failure paths pass offline fixtures. Focused validation
-passed 144 tests and the complete Maps-focused regression set passed 207 tests.
-The full offline suite passed 1,029 tests. No schema change, production resource,
-browser launch, network request, dependency, commit, or push was involved.
+passed 146 tests and the complete Maps-focused regression set passed 207 tests.
+The full offline suite passed 1,031 tests. No schema change, production resource,
+browser launch, network request, or dependency change was involved. This
+execution ran no commit or push command.
+
+GS02-IMP-12 adds the explicit schema-v10 migration for independently authorized
+contact-enrichment runs and append-only registry-linked contact observations.
+Each observation binds company, source discovery run, enrichment run, method,
+bounded source URL/domain, normalized contact value, ACCEPT/REVIEW/REJECT
+decision, reasons, evidence hash, and observation time. Exact authorization
+binds operation, provider, configuration, immutable input cohort, run IDs, and
+company limit. Optional fail-closed adapters now connect direct-site extraction
+and Google email fallback without changing their legacy default behavior or the
+source discovery lifecycle. Schema v8 and v9 remain runtime-compatible for Maps
+and discovery; only contact evidence requires v10. Focused validation passed 76
+tests and the full offline suite passed 1,039 tests. No production migration,
+browser, network, dependency, export, commit, or push operation occurred.
 
 ## Proposed next task
 
-**GS02-IMP-12 — Add schema-v10 enrichment runs, registry-linked contact
-observations, and adapters**, pending explicit operator
-approval. Later task IDs remain unapproved and must follow the dependency order
-in the GS-02 design.
+**GS02-IMP-13 — Add explicit contact/combined export selection, the full
+independent acceptance suite, and current operator documentation**, pending
+explicit operator approval. Later work remains unapproved and must follow the
+dependency order in the GS-02 design.
 
 ADR-01 Phase II remains gated until Search passes independent production
 acceptance. Google Maps remains protected and unchanged.

@@ -82,6 +82,10 @@ class GoogleVerificationStopped(RuntimeError):
     """Stop the run when verification cannot be completed safely."""
 
 
+class ContactEvidenceAdapterFailed(RuntimeError):
+    """Fail the authoritative adapter path without losing registry evidence."""
+
+
 def read_csv(path):
     path = Path(path)
     if not path.exists():
@@ -360,6 +364,7 @@ def process_record(
     scraper_factory,
     input_function,
     clock,
+    evidence_adapter=None,
 ):
     """Process one lead inside a single deadline and return failure metadata."""
     deadline = clock() + timeout
@@ -403,6 +408,15 @@ def process_record(
             accepted = accepted_result_emails(result, name, domain, snippet_emails)
             if accepted:
                 selected = sorted(set(accepted), key=lambda item: email_sort_key(item, domain))[0]
+                if evidence_adapter is not None:
+                    try:
+                        evidence_adapter.record_google_fallback_result(
+                            record, source_url=result.get("url", ""), contact=selected,
+                        )
+                    except Exception as error:
+                        raise ContactEvidenceAdapterFailed(
+                            "contact evidence adapter rejected fallback result"
+                        ) from error
                 record.update({
                     "email": selected,
                     "source_query": query,
@@ -424,6 +438,15 @@ def process_record(
             accepted = accepted_result_emails(result, name, domain, page_emails)
             if accepted:
                 selected = sorted(set(accepted), key=lambda item: email_sort_key(item, domain))[0]
+                if evidence_adapter is not None:
+                    try:
+                        evidence_adapter.record_google_fallback_result(
+                            record, source_url=result.get("url", ""), contact=selected,
+                        )
+                    except Exception as error:
+                        raise ContactEvidenceAdapterFailed(
+                            "contact evidence adapter rejected fallback result"
+                        ) from error
                 record.update({
                     "email": selected,
                     "source_query": query,
@@ -467,6 +490,7 @@ def search_email_fallback(
     scraper_factory=None,
     input_function=None,
     clock=monotonic,
+    evidence_adapter=None,
 ):
     """Run resumable bounded Google discovery for direct-enrichment misses."""
     input_path = Path(input_path)
@@ -531,7 +555,10 @@ def search_email_fallback(
                     scraper_factory,
                     input_function,
                     clock,
+                    evidence_adapter,
                 )
+            except ContactEvidenceAdapterFailed:
+                raise
             except Exception as error:
                 record["status"] = "FAILED"
                 diagnostic = failure_kind(error)

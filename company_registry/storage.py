@@ -35,6 +35,8 @@ EXPECTED_TABLES = {
     "discovery_run_metadata",
     "discovery_run_authorizations",
     "discovery_result_classifications",
+    "contact_enrichment_runs",
+    "contact_observations",
 }
 
 EXPECTED_COLUMNS = {
@@ -126,10 +128,25 @@ EXPECTED_COLUMNS = {
         "classifier_version", "decision", "reason_codes_json", "evidence_json",
         "evidence_hash", "classified_at",
     },
+    "contact_enrichment_runs": {
+        "enrichment_run_id", "source_discovery_run_id", "provider",
+        "operation", "status", "configuration_json", "configuration_hash",
+        "input_cohort_digest", "authorization_id",
+        "authorization_document_hash", "authorization_scope_hash",
+        "approval_reference", "policy_reference", "authorization_issued_at",
+        "authorization_expires_at", "started_at", "finished_at", "created_at",
+        "updated_at",
+    },
+    "contact_observations": {
+        "observation_id", "enrichment_run_id", "source_discovery_run_id",
+        "company_id", "method", "source_url", "source_domain",
+        "normalized_contact_value", "classification", "reason_codes_json",
+        "evidence_hash", "observed_at", "created_at",
+    },
 }
 
-WRITABLE_COMPATIBLE_SCHEMA_VERSIONS = {8, SCHEMA_VERSION}
-READONLY_COMPATIBLE_SCHEMA_VERSIONS = {6, 7, 8, SCHEMA_VERSION}
+WRITABLE_COMPATIBLE_SCHEMA_VERSIONS = {8, 9, SCHEMA_VERSION}
+READONLY_COMPATIBLE_SCHEMA_VERSIONS = {6, 7, 8, 9, SCHEMA_VERSION}
 
 
 IDENTITY_NAMESPACE = UUID("9d77a853-c493-52c7-9f61-b36d0a5ce2b0")
@@ -252,6 +269,10 @@ def _validate_schema(
 ) -> None:
     expected_tables = set(EXPECTED_TABLES)
     expected_columns = {name: set(columns) for name, columns in EXPECTED_COLUMNS.items()}
+    if schema_version < 10:
+        for table in ("contact_enrichment_runs", "contact_observations"):
+            expected_tables.remove(table)
+            expected_columns.pop(table)
     if schema_version < 9:
         for table in (
             "discovery_run_metadata",

@@ -1,6 +1,6 @@
 """Versioned SQLite schema for persistent company discovery identity."""
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 MIGRATION_1 = """
 CREATE TABLE companies (
@@ -616,6 +616,142 @@ BEGIN
 END;
 """
 
+MIGRATION_10 = """
+CREATE TABLE contact_enrichment_runs (
+    enrichment_run_id TEXT PRIMARY KEY
+        CHECK (length(trim(enrichment_run_id)) > 0),
+    source_discovery_run_id TEXT NOT NULL
+        REFERENCES discovery_runs(run_id) ON DELETE RESTRICT,
+    provider TEXT NOT NULL CHECK (length(trim(provider)) > 0),
+    operation TEXT NOT NULL CHECK (operation IN (
+        'WEBSITE_CONTACT_ENRICHMENT', 'GOOGLE_EMAIL_FALLBACK'
+    )),
+    status TEXT NOT NULL CHECK (status IN (
+        'RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED', 'INTERRUPTED'
+    )),
+    configuration_json TEXT NOT NULL
+        CHECK (length(trim(configuration_json)) BETWEEN 2 AND 8192),
+    configuration_hash TEXT NOT NULL CHECK (length(configuration_hash) = 64),
+    input_cohort_digest TEXT NOT NULL CHECK (length(input_cohort_digest) = 64),
+    authorization_id TEXT NOT NULL CHECK (length(trim(authorization_id)) > 0),
+    authorization_document_hash TEXT NOT NULL
+        CHECK (length(authorization_document_hash) = 64),
+    authorization_scope_hash TEXT NOT NULL
+        CHECK (length(authorization_scope_hash) = 64),
+    approval_reference TEXT NOT NULL CHECK (length(trim(approval_reference)) > 0),
+    policy_reference TEXT NOT NULL CHECK (length(trim(policy_reference)) > 0),
+    authorization_issued_at TEXT NOT NULL
+        CHECK (length(trim(authorization_issued_at)) > 0),
+    authorization_expires_at TEXT NOT NULL
+        CHECK (length(trim(authorization_expires_at)) > 0),
+    started_at TEXT NOT NULL CHECK (length(trim(started_at)) > 0),
+    finished_at TEXT,
+    created_at TEXT NOT NULL CHECK (length(trim(created_at)) > 0),
+    updated_at TEXT NOT NULL CHECK (length(trim(updated_at)) > 0),
+    CHECK (finished_at IS NULL OR length(trim(finished_at)) > 0),
+    CHECK (
+        (status = 'RUNNING' AND finished_at IS NULL)
+        OR (status != 'RUNNING' AND finished_at IS NOT NULL)
+    )
+);
+
+CREATE INDEX idx_contact_enrichment_runs_source
+    ON contact_enrichment_runs(source_discovery_run_id, operation, status);
+
+CREATE TABLE contact_observations (
+    observation_id TEXT PRIMARY KEY
+        CHECK (length(trim(observation_id)) > 0),
+    enrichment_run_id TEXT NOT NULL
+        REFERENCES contact_enrichment_runs(enrichment_run_id) ON DELETE RESTRICT,
+    source_discovery_run_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    method TEXT NOT NULL CHECK (method IN (
+        'DIRECT_WEBSITE', 'GOOGLE_EMAIL_FALLBACK'
+    )),
+    source_url TEXT NOT NULL CHECK (length(trim(source_url)) BETWEEN 1 AND 2048),
+    source_domain TEXT NOT NULL CHECK (length(trim(source_domain)) BETWEEN 1 AND 253),
+    normalized_contact_value TEXT NOT NULL
+        CHECK (length(trim(normalized_contact_value)) BETWEEN 3 AND 320),
+    classification TEXT NOT NULL
+        CHECK (classification IN ('ACCEPT', 'REVIEW', 'REJECT')),
+    reason_codes_json TEXT NOT NULL
+        CHECK (length(trim(reason_codes_json)) BETWEEN 2 AND 2048),
+    evidence_hash TEXT NOT NULL CHECK (length(evidence_hash) = 64),
+    observed_at TEXT NOT NULL CHECK (length(trim(observed_at)) > 0),
+    created_at TEXT NOT NULL CHECK (length(trim(created_at)) > 0),
+    FOREIGN KEY (source_discovery_run_id, company_id)
+        REFERENCES run_companies(run_id, company_id) ON DELETE RESTRICT,
+    UNIQUE (
+        enrichment_run_id, company_id, method, source_url,
+        normalized_contact_value
+    )
+);
+
+CREATE INDEX idx_contact_observations_company
+    ON contact_observations(company_id, classification, observed_at);
+CREATE INDEX idx_contact_observations_run
+    ON contact_observations(enrichment_run_id, classification, observed_at);
+
+CREATE TRIGGER contact_enrichment_runs_identity_immutable
+BEFORE UPDATE ON contact_enrichment_runs
+WHEN NEW.enrichment_run_id IS NOT OLD.enrichment_run_id
+  OR NEW.source_discovery_run_id IS NOT OLD.source_discovery_run_id
+  OR NEW.provider IS NOT OLD.provider
+  OR NEW.operation IS NOT OLD.operation
+  OR NEW.configuration_json IS NOT OLD.configuration_json
+  OR NEW.configuration_hash IS NOT OLD.configuration_hash
+  OR NEW.input_cohort_digest IS NOT OLD.input_cohort_digest
+  OR NEW.authorization_id IS NOT OLD.authorization_id
+  OR NEW.authorization_document_hash IS NOT OLD.authorization_document_hash
+  OR NEW.authorization_scope_hash IS NOT OLD.authorization_scope_hash
+  OR NEW.approval_reference IS NOT OLD.approval_reference
+  OR NEW.policy_reference IS NOT OLD.policy_reference
+  OR NEW.authorization_issued_at IS NOT OLD.authorization_issued_at
+  OR NEW.authorization_expires_at IS NOT OLD.authorization_expires_at
+  OR NEW.started_at IS NOT OLD.started_at
+  OR NEW.created_at IS NOT OLD.created_at
+BEGIN
+    SELECT RAISE(ABORT, 'contact_enrichment_runs provenance is immutable');
+END;
+
+CREATE TRIGGER contact_enrichment_runs_no_delete
+BEFORE DELETE ON contact_enrichment_runs
+BEGIN
+    SELECT RAISE(ABORT, 'contact_enrichment_runs are audit evidence');
+END;
+
+CREATE TRIGGER contact_observations_validate_run
+BEFORE INSERT ON contact_observations
+WHEN NOT EXISTS (
+        SELECT 1 FROM contact_enrichment_runs AS enrichment
+         WHERE enrichment.enrichment_run_id = NEW.enrichment_run_id
+           AND enrichment.source_discovery_run_id = NEW.source_discovery_run_id
+           AND enrichment.status = 'RUNNING'
+           AND (
+                (enrichment.operation = 'WEBSITE_CONTACT_ENRICHMENT'
+                 AND NEW.method = 'DIRECT_WEBSITE')
+                OR
+                (enrichment.operation = 'GOOGLE_EMAIL_FALLBACK'
+                 AND NEW.method = 'GOOGLE_EMAIL_FALLBACK')
+           )
+    )
+BEGIN
+    SELECT RAISE(ABORT, 'contact observation does not match active enrichment run');
+END;
+
+CREATE TRIGGER contact_observations_immutable_update
+BEFORE UPDATE ON contact_observations
+BEGIN
+    SELECT RAISE(ABORT, 'contact_observations are append-only');
+END;
+
+CREATE TRIGGER contact_observations_immutable_delete
+BEFORE DELETE ON contact_observations
+BEGIN
+    SELECT RAISE(ABORT, 'contact_observations are append-only');
+END;
+"""
+
 MIGRATIONS = (
     (1, MIGRATION_1),
     (2, MIGRATION_2),
@@ -626,4 +762,5 @@ MIGRATIONS = (
     (7, MIGRATION_7),
     (8, MIGRATION_8),
     (9, MIGRATION_9),
+    (10, MIGRATION_10),
 )

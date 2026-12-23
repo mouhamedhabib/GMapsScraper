@@ -112,6 +112,32 @@ class SearchEmailEnrichmentTests(TestCase):
         self.assertEqual(rows[0]["email"], "info@search.test")
         self.assertEqual(rows[0]["email_enrichment_attempts"], "1")
 
+    def test_registry_adapter_receives_found_contacts_and_fails_closed(self):
+        class Adapter:
+            calls = []
+
+            def record_direct_result(self, record, *, source_url, contacts):
+                self.calls.append((record["website"], source_url, tuple(contacts)))
+
+        adapter = Adapter()
+        self.run_batch(
+            [master_row()], {"https://search.test/": ["info@search.test"]},
+            evidence_adapter=adapter,
+        )
+        self.assertEqual(adapter.calls, [(
+            "https://search.test/", "https://search.test/", ("info@search.test",),
+        )])
+
+        class RejectingAdapter:
+            def record_direct_result(self, *_args, **_kwargs):
+                raise ValueError("unlinked contact")
+
+        with self.assertRaisesRegex(RuntimeError, "adapter rejected"):
+            self.run_batch(
+                [master_row()], {"https://search.test/": ["info@search.test"]},
+                evidence_adapter=RejectingAdapter(),
+            )
+
     def test_search_only_no_email_is_not_found(self):
         rows, _, _, _ = self.run_batch([master_row()], {"https://search.test/": []})
         self.assertEqual(rows[0]["email_enrichment_status"], "NOT_FOUND")

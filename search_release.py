@@ -13,7 +13,6 @@ from company_registry.production_lock import (
     ProductionReleaseLockError,
     production_release_lock,
 )
-from company_registry.schema import SCHEMA_VERSION
 from company_registry.search_authoritative import validate_search_authoritative_paths
 from company_registry.search_exports import verify_search_run_publication
 from local_release import (
@@ -135,9 +134,9 @@ def _validate_registry_and_selection(
     configuration,
 ) -> None:
     verification = verify_sqlite_backup(registry)
-    if verification["schema_version"] != SCHEMA_VERSION:
+    if verification["schema_version"] < 9:
         raise SearchReleaseError(
-            f"Guarded Search release requires schema v{SCHEMA_VERSION}"
+            "Guarded Search release requires schema v9 or newer"
         )
     run, metadata, queries = _read_run(registry, run_id)
     if not resume:

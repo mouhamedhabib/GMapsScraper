@@ -141,6 +141,35 @@ class SearchEmailFallbackTests(TestCase):
         self.assertEqual(summary["Found"], 1)
         self.assertEqual(len(calls), 1)
 
+    def test_registry_adapter_receives_selected_contact_and_fails_closed(self):
+        class Adapter:
+            calls = []
+
+            def record_google_fallback_result(self, record, *, source_url, contact):
+                self.calls.append((record["company_name"], source_url, contact))
+
+        query = build_queries("Acme", "acme.test")[0]
+        adapter = Adapter()
+        self.run_batch(
+            [master_row()], [enrichment_row()],
+            {query: [result(snippet="Email info@acme.test")]},
+            evidence_adapter=adapter,
+        )
+        self.assertEqual(adapter.calls, [(
+            "Acme", "https://acme.test/contact", "info@acme.test",
+        )])
+
+        class RejectingAdapter:
+            def record_google_fallback_result(self, *_args, **_kwargs):
+                raise ValueError("wrong operation")
+
+        with self.assertRaisesRegex(RuntimeError, "adapter rejected"):
+            self.run_batch(
+                [master_row()], [enrichment_row()],
+                {query: [result(snippet="Email info@acme.test")]},
+                evidence_adapter=RejectingAdapter(),
+            )
+
     def test_unrelated_directory_result_is_rejected(self):
         candidate = result(
             title="Acme",

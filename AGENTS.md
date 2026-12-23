@@ -38,8 +38,8 @@ documents linked above are canonical when they disagree.
 ## Current task and navigation
 
 No implementation task is approved. GS-02 remediation design and
-**GS02-IMP-00** through **GS02-IMP-11** are complete. **GS02-IMP-12**, the
-schema-v10 contact-enrichment provenance task, is
+**GS02-IMP-00** through **GS02-IMP-12** are complete. **GS02-IMP-13**, the
+explicit contact/combined export selection and independent acceptance task, is
 the exact next proposed task and is pending operator approval. Do not begin it
 merely because it appears in the roadmap or design.
 

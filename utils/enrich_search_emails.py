@@ -79,6 +79,10 @@ class WebsiteCheckFailed(RuntimeError):
         self.kind = kind
 
 
+class ContactEvidenceAdapterFailed(RuntimeError):
+    """Fail the authoritative adapter path without disguising it as a site miss."""
+
+
 def read_csv(path):
     if not path.exists():
         return []
@@ -309,6 +313,7 @@ def run_email_enrichment(
     retry_failed=False,
     driver_factory=None,
     scraper_factory=None,
+    evidence_adapter=None,
 ):
     """Run the shared resumable browser loop for a selected set of records."""
     output_path = Path(output_path)
@@ -356,12 +361,25 @@ def run_email_enrichment(
                 driver = browser.get()
                 found = extract_public_emails(scraper, driver, record["website"])
                 if found:
+                    if evidence_adapter is not None:
+                        try:
+                            evidence_adapter.record_direct_result(
+                                record,
+                                source_url=record["website"],
+                                contacts=found,
+                            )
+                        except Exception as error:
+                            raise ContactEvidenceAdapterFailed(
+                                "contact evidence adapter rejected direct result"
+                            ) from error
                     set_record_emails(record, found)
                     record["email_enrichment_status"] = "FOUND"
                     found_this_run += 1
                 else:
                     record["email_enrichment_status"] = "NOT_FOUND"
                     not_found_this_run += 1
+            except ContactEvidenceAdapterFailed:
+                raise
             except WebsiteCheckFailed as error:
                 record["email_enrichment_status"] = "FAILED"
                 failed_this_run += 1
@@ -414,6 +432,7 @@ def enrich_search_emails(
     retry_failed=False,
     driver_factory=None,
     scraper_factory=None,
+    evidence_adapter=None,
 ):
     """Enrich eligible Search-only rows, checkpointing after every attempt."""
     input_path = Path(input_path)
@@ -432,6 +451,7 @@ def enrich_search_emails(
         retry_failed=retry_failed,
         driver_factory=driver_factory,
         scraper_factory=scraper_factory,
+        evidence_adapter=evidence_adapter,
     )
 
     return summarize(records, counters["attempted"], counters["skipped_max_attempts"])

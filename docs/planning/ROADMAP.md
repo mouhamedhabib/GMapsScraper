@@ -18,10 +18,11 @@
 | 14 | GS02-IMP-09 official-site classifier and review routing | Complete | Versioned deterministic decisions, immutable bounded evidence, and ACCEPT-only registry resolution pass offline tests |
 | 15 | GS02-IMP-10 Search publication and recovery | Complete | Search-owned manifest-last projection, truthful finalization, and non-overwriting recovery pass offline tests |
 | 16 | GS02-IMP-11 guarded release, backup, and shared release lock | Complete | Maps/Search wrappers serialize by registry; Search preflight, verified backups, and publication checks pass offline regressions |
-| 17 | Google Search remediation tasks GS02-IMP-12 through -13 | Unapproved | Small tasks pass their documented dependencies and offline acceptance criteria |
-| 18 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
-| 19 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
-| 20 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
+| 17 | GS02-IMP-12 schema-v10 contact evidence and adapters | Complete | Authorized enrichment runs and immutable registry-linked contact observations pass offline regressions without changing discovery or Maps contracts |
+| 18 | GS02-IMP-13 explicit contact/combined exports and independent acceptance | Unapproved | Explicit enrichment-run selection, acceptance matrix, and current operator docs pass their documented criteria |
+| 19 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
+| 20 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
+| 21 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
 
 Google Maps remains the stabilized production baseline while Search is
 investigated. Batch 03 Maps operation is a separate operator workflow with its
