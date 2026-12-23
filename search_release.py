@@ -63,6 +63,11 @@ def build_search_command(
     search_profile: str | Path | None = None,
     incremental: bool = False,
     rebuild: bool = False,
+    website_verification_run_id: str | None = None,
+    website_verification_authorization: str | Path | None = None,
+    website_verification_max_candidates: int | None = None,
+    website_verification_target_country: str = "Tunisia",
+    website_verification_target_city: str = "",
 ) -> list[str]:
     """Construct the fixed independent authoritative Search command."""
     if max_new < 0:
@@ -120,6 +125,18 @@ def build_search_command(
         command.append("--incremental")
     if rebuild:
         command.append("--rebuild")
+    if website_verification_run_id is not None:
+        if website_verification_max_candidates is None or website_verification_max_candidates < 1:
+            raise SearchReleaseError("website verification maximum must be >= 1")
+        command.extend([
+            "--website-verification-run-id", website_verification_run_id,
+            "--website-verification-authorization",
+            str(_resolved(website_verification_authorization)),
+            "--website-verification-max-candidates",
+            str(website_verification_max_candidates),
+            "--website-verification-target-country", website_verification_target_country,
+            "--website-verification-target-city", website_verification_target_city,
+        ])
     return command
 
 
@@ -256,6 +273,11 @@ def execute_search_release(
         search_profile=args.search_profile,
         incremental=args.incremental,
         rebuild=args.rebuild,
+        website_verification_run_id=args.website_verification_run_id,
+        website_verification_authorization=args.website_verification_authorization,
+        website_verification_max_candidates=args.website_verification_max_candidates,
+        website_verification_target_country=args.website_verification_target_country,
+        website_verification_target_city=args.website_verification_target_city,
     )
     try:
         with production_release_lock(
@@ -267,6 +289,20 @@ def execute_search_release(
                 resume=resume,
                 configuration=configuration,
             )
+            schema_version = verify_sqlite_backup(registry)["schema_version"]
+            if schema_version >= 11:
+                if not all((
+                    args.website_verification_run_id,
+                    args.website_verification_authorization,
+                    args.website_verification_max_candidates,
+                )):
+                    raise SearchReleaseError(
+                        "schema-v11 release requires exact website verification scope"
+                    )
+                if not _resolved(args.website_verification_authorization).is_file():
+                    raise SearchReleaseError(
+                        "website verification authorization document is missing"
+                    )
             try:
                 readiness = (browser_preflight or preflight_search_browser)(
                     SearchBrowserConfig(
@@ -342,6 +378,11 @@ def build_parser() -> ArgumentParser:
         operation.add_argument("--search-profile")
         operation.add_argument("--incremental", action="store_true")
         operation.add_argument("--rebuild", action="store_true")
+        operation.add_argument("--website-verification-run-id")
+        operation.add_argument("--website-verification-authorization")
+        operation.add_argument("--website-verification-max-candidates", type=int)
+        operation.add_argument("--website-verification-target-country", default="Tunisia")
+        operation.add_argument("--website-verification-target-city", default="")
     return parser
 
 

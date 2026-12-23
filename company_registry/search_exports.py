@@ -233,6 +233,31 @@ def _snapshot(database: Path, run_id: str, intended_status: str) -> dict:
             ).fetchone()[0])
             for decision in ("ACCEPT", "REVIEW", "REJECT")
         }
+        verification_runs = []
+        if schema_version >= 11:
+            verification_runs = [dict(row) for row in connection.execute(
+                """SELECT verification_run_id, status, configuration_hash,
+                          input_cohort_digest, maximum_candidates,
+                          evidence_version, classifier_version, authorization_id
+                     FROM website_verification_runs
+                    WHERE source_discovery_run_id=? ORDER BY verification_run_id""",
+                (run_id,),
+            )]
+            eligible_verification_count = int(connection.execute(
+                """SELECT count(*) FROM discovery_result_classifications
+                    WHERE run_id=? AND decision IN ('ACCEPT', 'REVIEW')""",
+                (run_id,),
+            ).fetchone()[0])
+            if (
+                (eligible_verification_count and (
+                    len(verification_runs) != 1
+                    or verification_runs[0]["status"] != "SUCCESS"
+                ))
+                or (not eligible_verification_count and verification_runs)
+            ):
+                raise SearchPublicationError(
+                    "schema-v11 Search publication requires one successful website verification run"
+                )
     finally:
         connection.close()
 
@@ -311,6 +336,7 @@ def _snapshot(database: Path, run_id: str, intended_status: str) -> dict:
         "accepted_company_count": len(accepted),
         "review_candidate_count": len(review_rows),
         "classification_counts": classification_counts,
+        "website_verification_runs": verification_runs,
         "authorization_events": authorizations,
         "source_provenance": source_systems or [metadata["source_system"]],
         "query_ledger_sha256": ledger_digest,

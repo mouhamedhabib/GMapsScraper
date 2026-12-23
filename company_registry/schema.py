@@ -1,6 +1,6 @@
 """Versioned SQLite schema for persistent company discovery identity."""
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 MIGRATION_1 = """
 CREATE TABLE companies (
@@ -752,6 +752,176 @@ BEGIN
 END;
 """
 
+MIGRATION_11 = """
+CREATE TABLE website_verification_runs (
+    verification_run_id TEXT PRIMARY KEY
+        CHECK (length(trim(verification_run_id)) > 0),
+    source_discovery_run_id TEXT NOT NULL
+        REFERENCES discovery_runs(run_id) ON DELETE RESTRICT,
+    provider TEXT NOT NULL CHECK (provider = 'OFFICIAL_WEBSITE'),
+    operation TEXT NOT NULL CHECK (operation = 'WEBSITE_VERIFICATION'),
+    status TEXT NOT NULL CHECK (status IN (
+        'RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED', 'INTERRUPTED'
+    )),
+    configuration_json TEXT NOT NULL
+        CHECK (length(trim(configuration_json)) BETWEEN 2 AND 8192),
+    configuration_hash TEXT NOT NULL CHECK (length(configuration_hash) = 64),
+    input_cohort_digest TEXT NOT NULL CHECK (length(input_cohort_digest) = 64),
+    maximum_candidates INTEGER NOT NULL CHECK (maximum_candidates >= 1),
+    evidence_version TEXT NOT NULL CHECK (length(trim(evidence_version)) > 0),
+    classifier_version TEXT NOT NULL CHECK (length(trim(classifier_version)) > 0),
+    authorization_id TEXT NOT NULL CHECK (length(trim(authorization_id)) > 0),
+    authorization_document_hash TEXT NOT NULL
+        CHECK (length(authorization_document_hash) = 64),
+    authorization_scope_hash TEXT NOT NULL
+        CHECK (length(authorization_scope_hash) = 64),
+    approval_reference TEXT NOT NULL CHECK (length(trim(approval_reference)) > 0),
+    policy_reference TEXT NOT NULL CHECK (length(trim(policy_reference)) > 0),
+    authorization_issued_at TEXT NOT NULL
+        CHECK (length(trim(authorization_issued_at)) > 0),
+    authorization_expires_at TEXT NOT NULL
+        CHECK (length(trim(authorization_expires_at)) > 0),
+    started_at TEXT NOT NULL CHECK (length(trim(started_at)) > 0),
+    finished_at TEXT,
+    created_at TEXT NOT NULL CHECK (length(trim(created_at)) > 0),
+    updated_at TEXT NOT NULL CHECK (length(trim(updated_at)) > 0),
+    CHECK (finished_at IS NULL OR length(trim(finished_at)) > 0),
+    CHECK (
+        (status = 'RUNNING' AND finished_at IS NULL)
+        OR (status != 'RUNNING' AND finished_at IS NOT NULL)
+    )
+);
+
+CREATE INDEX idx_website_verification_runs_source
+    ON website_verification_runs(source_discovery_run_id, status);
+
+CREATE TABLE website_verification_candidates (
+    verification_run_id TEXT NOT NULL
+        REFERENCES website_verification_runs(verification_run_id) ON DELETE RESTRICT,
+    source_discovery_run_id TEXT NOT NULL,
+    query_index INTEGER NOT NULL CHECK (query_index >= 0),
+    result_key TEXT NOT NULL CHECK (length(result_key) = 64),
+    created_at TEXT NOT NULL CHECK (length(trim(created_at)) > 0),
+    PRIMARY KEY (verification_run_id, query_index, result_key),
+    FOREIGN KEY (source_discovery_run_id, query_index, result_key)
+        REFERENCES discovery_run_query_results(run_id, query_index, result_key)
+        ON DELETE RESTRICT
+);
+
+CREATE TABLE website_verification_observations (
+    observation_id TEXT PRIMARY KEY CHECK (length(trim(observation_id)) > 0),
+    verification_run_id TEXT NOT NULL,
+    source_discovery_run_id TEXT NOT NULL,
+    query_index INTEGER NOT NULL CHECK (query_index >= 0),
+    result_key TEXT NOT NULL CHECK (length(result_key) = 64),
+    source_url TEXT NOT NULL CHECK (length(trim(source_url)) BETWEEN 1 AND 1200),
+    normalized_domain TEXT NOT NULL
+        CHECK (length(trim(normalized_domain)) BETWEEN 1 AND 253),
+    evidence_version TEXT NOT NULL CHECK (length(trim(evidence_version)) > 0),
+    classifier_version TEXT NOT NULL CHECK (length(trim(classifier_version)) > 0),
+    decision TEXT NOT NULL CHECK (decision IN ('ACCEPT', 'REVIEW', 'REJECT')),
+    reason_codes_json TEXT NOT NULL
+        CHECK (length(trim(reason_codes_json)) BETWEEN 2 AND 2048),
+    evidence_json TEXT NOT NULL
+        CHECK (length(trim(evidence_json)) BETWEEN 2 AND 262144),
+    evidence_hash TEXT NOT NULL CHECK (length(evidence_hash) = 64),
+    observation_hash TEXT NOT NULL CHECK (length(observation_hash) = 64),
+    observed_at TEXT NOT NULL CHECK (length(trim(observed_at)) > 0),
+    created_at TEXT NOT NULL CHECK (length(trim(created_at)) > 0),
+    FOREIGN KEY (verification_run_id, query_index, result_key)
+        REFERENCES website_verification_candidates(
+            verification_run_id, query_index, result_key
+        ) ON DELETE RESTRICT,
+    UNIQUE (verification_run_id, query_index, result_key)
+);
+
+CREATE TRIGGER website_verification_candidates_validate_run
+BEFORE INSERT ON website_verification_candidates
+WHEN NOT EXISTS (
+    SELECT 1 FROM website_verification_runs AS verification
+     WHERE verification.verification_run_id = NEW.verification_run_id
+       AND verification.source_discovery_run_id = NEW.source_discovery_run_id
+       AND verification.status = 'RUNNING'
+)
+BEGIN
+    SELECT RAISE(ABORT, 'website verification candidate does not match active run');
+END;
+
+CREATE INDEX idx_website_verification_observations_source
+    ON website_verification_observations(
+        source_discovery_run_id, query_index, decision
+    );
+
+CREATE TRIGGER website_verification_runs_provenance_immutable
+BEFORE UPDATE ON website_verification_runs
+WHEN NEW.verification_run_id IS NOT OLD.verification_run_id
+  OR NEW.source_discovery_run_id IS NOT OLD.source_discovery_run_id
+  OR NEW.provider IS NOT OLD.provider
+  OR NEW.operation IS NOT OLD.operation
+  OR NEW.configuration_json IS NOT OLD.configuration_json
+  OR NEW.configuration_hash IS NOT OLD.configuration_hash
+  OR NEW.input_cohort_digest IS NOT OLD.input_cohort_digest
+  OR NEW.maximum_candidates IS NOT OLD.maximum_candidates
+  OR NEW.evidence_version IS NOT OLD.evidence_version
+  OR NEW.classifier_version IS NOT OLD.classifier_version
+  OR NEW.authorization_id IS NOT OLD.authorization_id
+  OR NEW.authorization_document_hash IS NOT OLD.authorization_document_hash
+  OR NEW.authorization_scope_hash IS NOT OLD.authorization_scope_hash
+  OR NEW.approval_reference IS NOT OLD.approval_reference
+  OR NEW.policy_reference IS NOT OLD.policy_reference
+  OR NEW.authorization_issued_at IS NOT OLD.authorization_issued_at
+  OR NEW.authorization_expires_at IS NOT OLD.authorization_expires_at
+  OR NEW.started_at IS NOT OLD.started_at
+  OR NEW.created_at IS NOT OLD.created_at
+BEGIN
+    SELECT RAISE(ABORT, 'website_verification_runs provenance is immutable');
+END;
+
+CREATE TRIGGER website_verification_runs_no_delete
+BEFORE DELETE ON website_verification_runs
+BEGIN
+    SELECT RAISE(ABORT, 'website_verification_runs are audit evidence');
+END;
+
+CREATE TRIGGER website_verification_candidates_immutable_update
+BEFORE UPDATE ON website_verification_candidates
+BEGIN
+    SELECT RAISE(ABORT, 'website_verification_candidates are immutable');
+END;
+
+CREATE TRIGGER website_verification_candidates_immutable_delete
+BEFORE DELETE ON website_verification_candidates
+BEGIN
+    SELECT RAISE(ABORT, 'website_verification_candidates are immutable');
+END;
+
+CREATE TRIGGER website_verification_observations_validate_run
+BEFORE INSERT ON website_verification_observations
+WHEN NOT EXISTS (
+    SELECT 1 FROM website_verification_runs AS verification
+     WHERE verification.verification_run_id = NEW.verification_run_id
+       AND verification.source_discovery_run_id = NEW.source_discovery_run_id
+       AND verification.status = 'RUNNING'
+       AND verification.evidence_version = NEW.evidence_version
+       AND verification.classifier_version = NEW.classifier_version
+)
+BEGIN
+    SELECT RAISE(ABORT, 'website verification observation does not match active run');
+END;
+
+CREATE TRIGGER website_verification_observations_immutable_update
+BEFORE UPDATE ON website_verification_observations
+BEGIN
+    SELECT RAISE(ABORT, 'website_verification_observations are append-only');
+END;
+
+CREATE TRIGGER website_verification_observations_immutable_delete
+BEFORE DELETE ON website_verification_observations
+BEGIN
+    SELECT RAISE(ABORT, 'website_verification_observations are append-only');
+END;
+"""
+
 MIGRATIONS = (
     (1, MIGRATION_1),
     (2, MIGRATION_2),
@@ -763,4 +933,5 @@ MIGRATIONS = (
     (8, MIGRATION_8),
     (9, MIGRATION_9),
     (10, MIGRATION_10),
+    (11, MIGRATION_11),
 )

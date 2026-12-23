@@ -1,0 +1,58 @@
+[
+  {
+    "id": "whitecape_local",
+    "name": "Whitecape Technologies",
+    "status": 200,
+    "decision": "ACCEPT",
+    "reason": "TARGET_GEOGRAPHY_MATCH",
+    "html": "<html><head><title>Whitecape Technologies | Digital</title><meta property='og:site_name' content='Whitecape Technologies'></head><body><h1>Whitecape Technologies</h1><address>Rue du Lac, Les Berges du Lac, Tunis, Tunisia</address></body></html>"
+  },
+  {
+    "id": "edeal_foreign_hq_tunisian_branch",
+    "name": "Edeal",
+    "status": 200,
+    "decision": "ACCEPT",
+    "reason": "VERIFIED_TARGET_BRANCH",
+    "html": "<html><head><title>Edeal</title><script type='application/ld+json'>{\"@context\":\"https://schema.org\",\"@type\":\"Organization\",\"name\":\"Edeal\",\"address\":{\"@type\":\"PostalAddress\",\"addressLocality\":\"Paris\",\"addressCountry\":\"France\"},\"subOrganization\":{\"@type\":\"LocalBusiness\",\"name\":\"Edeal Tunisia\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Centre Urbain Nord\",\"addressLocality\":\"Tunis\",\"addressCountry\":\"Tunisia\"}}}</script></head><body></body></html>"
+  },
+  {
+    "id": "tni_local_retailer",
+    "name": "TNI",
+    "status": 200,
+    "decision": "ACCEPT",
+    "reason": "TARGET_GEOGRAPHY_MATCH",
+    "html": "<html><head><meta property='og:site_name' content='TNI'><title>TNI | Retail</title></head><body><h1>TNI</h1><address>10 Avenue Habib Bourguiba, Sfax, Tunisie</address></body></html>"
+  },
+  {
+    "id": "ideal_conception_http_406",
+    "name": "Ideal Conception",
+    "status": 406,
+    "decision": "REVIEW",
+    "reason": "HTTP_ACCESS_FAILURE",
+    "html": ""
+  },
+  {
+    "id": "http_200_without_identity",
+    "name": "Missing Company",
+    "status": 200,
+    "decision": "REVIEW",
+    "reason": "INSUFFICIENT_IDENTITY_EVIDENCE",
+    "html": "<html><head><title>Welcome</title></head><body><address>Tunis, Tunisia</address></body></html>"
+  },
+  {
+    "id": "geographic_mismatch",
+    "name": "Acme",
+    "status": 200,
+    "decision": "REJECT",
+    "reason": "TARGET_GEOGRAPHY_MISMATCH",
+    "html": "<html><head><title>Acme</title></head><body><h1>Acme</h1><address>1 Rue de Rivoli, Paris, France</address></body></html>"
+  },
+  {
+    "id": "conflicting_identity",
+    "name": "Acme",
+    "status": 200,
+    "decision": "REJECT",
+    "reason": "IDENTITY_CONFLICT",
+    "html": "<html><head><title>Different Holdings</title><meta property='og:site_name' content='Different Holdings'></head><body><h1>Different Holdings</h1><address>Tunis, Tunisia</address></body></html>"
+  }
+]

@@ -2,6 +2,33 @@
 
 ## Status
 
+WV-02.2 received one bounded offline implementation pass on 2026-12-23.
+Schema-v11 authoritative Search now defers initial `ACCEPT` and `REVIEW`
+candidates to an exact, separately authorized website-verification cohort;
+initial `REJECT` candidates remain ineligible. The new coordinator validates
+the cohort and candidate ceiling before fetching, persists v11 evidence,
+promotes only website-verification `ACCEPT` results through the existing
+resolver and durable global/per-query budgets, and leaves inconclusive results
+as `REVIEW`. Verified geography is supplied to branch-aware resolution, Search
+publication binds the successful verification run, and guarded release carries
+the exact verification run, authorization, target geography, and candidate
+limit. Schema v8-v10 and Maps paths are unchanged.
+
+Validation checkpoint: the directly affected mocked/disposable integration
+suite was run once (`tests.test_website_verification_coordinator`, 5 tests).
+Authorization failure and unresolved `REVIEW` passed; three tests exposed a
+lowercase-to-registry outcome mapping defect. That mapping was corrected after
+the run, but the suite was not rerun because WV-02.2 authorized only one test
+run. No live request, browser launch, protected registry mutation, migration,
+dependency change, commit, or push occurred.
+
+Unresolved issue and exact resume point: independently review the WV-02.2 diff,
+then rerun only
+`.venv/bin/python -m unittest tests.test_website_verification_coordinator` once
+to validate the corrected promotion, branch, and transactional-budget cases.
+If it passes, update this checkpoint to completed and await separate operator
+approval. Do not run the full suite or start WV-03.
+
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
 on 2026-12-21; GS02-IMP-01 through GS02-IMP-08 completed on 2026-12-22;
@@ -43,16 +70,31 @@ policy failures remain explicit inconclusive evidence without disabling TLS or
 bypassing restrictions. Foreign headquarters remain compatible with acceptance
 only when official evidence establishes the relevant local branch.
 
-No WV implementation is approved. The smallest proposed sequence is (1) a pure
-versioned evidence model/classifier plus an explicit schema migration for
-immutable verification runs and observations, then (2) coordinator, existing
-resolver/publication integration, authorization/release gates, and focused
-offline compatibility tests. Any migration, source/test change, live request,
-browser launch, or production acceptance requires separate approval.
+WV-02.1A completed offline on 2026-12-23. `utils/website_verification.py` now
+provides pure `website-evidence-v1` extraction and `website-verification-v1`
+classification over caller-supplied HTML and retrieval outcomes. Evidence is
+bounded and provenance-bearing; `ACCEPT` requires matching identity and target
+geography, and a foreign headquarters requires an explicit target-country
+branch. HTTP/TLS/transport failures and insufficient evidence route to
+`REVIEW`; identity conflict and geographic mismatch route to `REJECT` with
+versioned reason codes. The seven approved fixture scenarios plus branch,
+TLS, bounds, determinism, and provenance contracts passed 4 focused tests.
+No schema, coordinator, release, live request, browser, dependency, database,
+Maps, commit, or push operation was involved.
 
-No further implementation task is approved. Do not change source/tests/schema,
-launch a browser, make live requests, mutate production, or begin hybrid work
-without a new explicit task.
+WV-02.1B completed offline on 2026-12-23. Explicit schema v11 adds immutable,
+exactly authorized website-verification run/cohort metadata and append-only
+observations linked to the original discovery run, query, and result. Evidence
+hashes, policy versions, bounded payloads, reason codes, idempotent replay,
+conflict rejection, and caller-transaction rollback are enforced. Writable v8,
+v9, and v10 compatibility remains available. The focused WV/schema/contact/Maps
+set passed 50 tests. No production migration or mutation, browser launch, live
+request, dependency change, commit, or push occurred.
+
+No further WV implementation task is approved. Coordinator, browser,
+resolver/publication integration, release gates, and live acceptance remain
+separate work. Do not change source/tests/schema, launch a browser, make live
+requests, mutate production, or begin hybrid work without a new explicit task.
 
 ## Current evidence
 

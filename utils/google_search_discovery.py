@@ -704,6 +704,7 @@ def discover_companies(
     max_runtime_seconds=300,
     monotonic_clock=monotonic,
     sleep_function=sleep,
+    defer_resolution_for_verification=False,
 ):
     """Run all queries, merge unique domains, and checkpoint after each query."""
     query_file = Path(query_file)
@@ -917,7 +918,13 @@ def discover_companies(
                                 authoritative_session.record_result_classification(
                                     query_index, result_identity, classification,
                                 )
-                                if classification.decision is OfficialSiteDecision.REVIEW:
+                                if (
+                                    classification.decision is OfficialSiteDecision.REVIEW
+                                    or (
+                                        defer_resolution_for_verification
+                                        and classification.decision is OfficialSiteDecision.ACCEPT
+                                    )
+                                ):
                                     authoritative_session.record_result_outcome(
                                         query_index,
                                         result_identity,
@@ -1198,6 +1205,12 @@ def run_search_discovery(
     registry_run_id=None,
     registry_resume_run_id=None,
     provider_authorization_document=None,
+    website_verification_run_id=None,
+    website_verification_authorization_document=None,
+    website_verification_max_candidates=None,
+    website_verification_fetcher=None,
+    website_verification_target_country="Tunisia",
+    website_verification_target_city="",
     authoritative_export_directory=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
     shadow_database=DEFAULT_SHADOW_DATABASE,
     shadow_report_directory=DEFAULT_REPORT_DIRECTORY,
@@ -1288,6 +1301,23 @@ def run_search_discovery(
     try:
         if session is not None:
             session.start_heartbeat()
+        if session is not None:
+            connection = open_registry_readonly(registry_database)
+            try:
+                schema_version = connection.execute(
+                    "PRAGMA user_version"
+                ).fetchone()[0]
+            finally:
+                connection.close()
+            if schema_version >= 11 and not all((
+                website_verification_run_id,
+                website_verification_authorization_document,
+                website_verification_max_candidates,
+            )):
+                raise RuntimeError(
+                    "schema-v11 authoritative Search requires exact website verification"
+                )
+            discovery_options["defer_resolution_for_verification"] = schema_version >= 11
         discovery_result = discover_companies(
             shadow_observer=shadow,
             authoritative_session=session,
@@ -1299,6 +1329,20 @@ def run_search_discovery(
                 raise RuntimeError("Authoritative Search returned an untyped result")
             discoveries = discovery_result.discoveries
             query_results = discovery_result.query_results
+            verification_result = None
+            if schema_version >= 11:
+                from company_registry.website_verification_coordinator import (
+                    fetch_website_bounded, verify_search_candidates,
+                )
+                verification_result = verify_search_candidates(
+                    session,
+                    verification_run_id=website_verification_run_id,
+                    authorization_document=website_verification_authorization_document,
+                    maximum_candidates=website_verification_max_candidates,
+                    fetcher=website_verification_fetcher or fetch_website_bounded,
+                    target_country=website_verification_target_country,
+                    target_city=website_verification_target_city,
+                )
             run_outcome = session.derive_run_outcome()
             export = session.finalize_outcome(run_outcome)
             if not run_outcome.is_successful:
@@ -1309,6 +1353,7 @@ def run_search_discovery(
             discoveries = discovery_result
             query_results = ()
             export = None
+            verification_result = None
         return {
             "discoveries": discoveries,
             "authoritative_export": export,
@@ -1316,6 +1361,7 @@ def run_search_discovery(
             "run_configuration_hash": configuration.configuration_sha256,
             "query_results": query_results,
             "run_outcome": run_outcome,
+            "website_verification": verification_result,
         }
     except BaseException as error:
         if session is not None and not session.closed:
@@ -1407,6 +1453,11 @@ def parse_arguments():
         "--provider-authorization", type=Path,
         help="Operator-approved exact-scope Google Search authorization JSON",
     )
+    parser.add_argument("--website-verification-run-id")
+    parser.add_argument("--website-verification-authorization", type=Path)
+    parser.add_argument("--website-verification-max-candidates", type=int)
+    parser.add_argument("--website-verification-target-country", default="Tunisia")
+    parser.add_argument("--website-verification-target-city", default="")
     parser.add_argument(
         "--authoritative-export-dir", type=Path,
         default=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
@@ -1478,6 +1529,11 @@ def main():
             provider_authorization_document=getattr(
                 arguments, "provider_authorization", None,
             ),
+            website_verification_run_id=arguments.website_verification_run_id,
+            website_verification_authorization_document=arguments.website_verification_authorization,
+            website_verification_max_candidates=arguments.website_verification_max_candidates,
+            website_verification_target_country=arguments.website_verification_target_country,
+            website_verification_target_city=arguments.website_verification_target_city,
             authoritative_export_directory=arguments.authoritative_export_dir,
             shadow_database=arguments.shadow_database,
             shadow_report_directory=arguments.shadow_report_dir,

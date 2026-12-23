@@ -235,7 +235,7 @@ class GeographyPolicyPersistenceTests(TestCase):
         matching.fail("INTERRUPTED")
 
     def test_schema_v10_deduplication_and_new_budget_are_unchanged(self):
-        self.assertEqual(SCHEMA_VERSION, 10)
+        self.assertEqual(SCHEMA_VERSION, 11)
         session = AuthoritativeMapsSession(
             self.database, self.exports, run_id="budget", new_company_limit=1,
             qualification_policy_version=BATCH03_QUALIFICATION_POLICY.version,

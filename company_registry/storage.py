@@ -37,6 +37,9 @@ EXPECTED_TABLES = {
     "discovery_result_classifications",
     "contact_enrichment_runs",
     "contact_observations",
+    "website_verification_runs",
+    "website_verification_candidates",
+    "website_verification_observations",
 }
 
 EXPECTED_COLUMNS = {
@@ -143,10 +146,31 @@ EXPECTED_COLUMNS = {
         "normalized_contact_value", "classification", "reason_codes_json",
         "evidence_hash", "observed_at", "created_at",
     },
+    "website_verification_runs": {
+        "verification_run_id", "source_discovery_run_id", "provider",
+        "operation", "status", "configuration_json", "configuration_hash",
+        "input_cohort_digest", "maximum_candidates", "evidence_version",
+        "classifier_version", "authorization_id",
+        "authorization_document_hash", "authorization_scope_hash",
+        "approval_reference", "policy_reference", "authorization_issued_at",
+        "authorization_expires_at", "started_at", "finished_at", "created_at",
+        "updated_at",
+    },
+    "website_verification_candidates": {
+        "verification_run_id", "source_discovery_run_id", "query_index",
+        "result_key", "created_at",
+    },
+    "website_verification_observations": {
+        "observation_id", "verification_run_id", "source_discovery_run_id",
+        "query_index", "result_key", "source_url", "normalized_domain",
+        "evidence_version", "classifier_version", "decision",
+        "reason_codes_json", "evidence_json", "evidence_hash",
+        "observation_hash", "observed_at", "created_at",
+    },
 }
 
-WRITABLE_COMPATIBLE_SCHEMA_VERSIONS = {8, 9, SCHEMA_VERSION}
-READONLY_COMPATIBLE_SCHEMA_VERSIONS = {6, 7, 8, 9, SCHEMA_VERSION}
+WRITABLE_COMPATIBLE_SCHEMA_VERSIONS = {8, 9, 10, SCHEMA_VERSION}
+READONLY_COMPATIBLE_SCHEMA_VERSIONS = {6, 7, 8, 9, 10, SCHEMA_VERSION}
 
 
 IDENTITY_NAMESPACE = UUID("9d77a853-c493-52c7-9f61-b36d0a5ce2b0")
@@ -269,6 +293,14 @@ def _validate_schema(
 ) -> None:
     expected_tables = set(EXPECTED_TABLES)
     expected_columns = {name: set(columns) for name, columns in EXPECTED_COLUMNS.items()}
+    if schema_version < 11:
+        for table in (
+            "website_verification_runs",
+            "website_verification_candidates",
+            "website_verification_observations",
+        ):
+            expected_tables.remove(table)
+            expected_columns.pop(table)
     if schema_version < 10:
         for table in ("contact_enrichment_runs", "contact_observations"):
             expected_tables.remove(table)
