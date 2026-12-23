@@ -8,12 +8,15 @@ numbers.
 | Maps CLI | `maps.py` | `run_maps_discovery()`, `GMapsScraper`, `main()` |
 | Maps browser collection | `utils/google_maps_scraper.py` | `GoogleMaps`, `MapsReadiness`, `MapsQueryState` |
 | Maps worker coordination | `utils/threading_controller.py` | `FastSearchAlgo` |
-| Controlled local release | `local_release.py` | `execute_release()`, `create_verified_backup()`, `verify_sqlite_backup()`, `build_maps_command()` |
+| Controlled Maps release | `local_release.py` | `execute_release()`, `create_verified_backup()`, `verify_sqlite_backup()`, `build_maps_command()` |
+| Controlled Search release | `search_release.py` | `execute_search_release()`, `build_search_command()` |
+| Shared release serialization | `company_registry/production_lock.py` | `production_release_lock()`, `production_release_lock_path()` |
 | Maps authoritative session | `company_registry/maps_authoritative.py` | `AuthoritativeMapsSession`, `recover_finalizing_run()`, `verify_finalized_run()` |
 | Terminal inspection | `company_registry/partial_inspection.py` | `inspect_terminal_run()` and CLI entry point |
 | Terminal export recovery | `company_registry/export_recovery.py` | `recover_terminal_run_exports()` |
-| Company Search | `utils/google_search_discovery.py`, `utils/search_run_config.py`, `utils/search_query_outcomes.py`, `utils/provider_authorization.py` | exact query/configuration identity, typed outcomes, `validate_provider_authorization_document()`, `discover_companies()`, `run_search_discovery()`, `main()` |
+| Company Search | `utils/google_search_discovery.py`, `utils/official_site_classifier.py`, `utils/search_browser.py`, `utils/search_run_config.py`, `utils/search_query_outcomes.py`, `utils/provider_authorization.py` | versioned official-site classification, explicit browser preflight/lifecycle, exact query/configuration identity, typed outcomes, `validate_provider_authorization_document()`, `discover_companies()`, `run_search_discovery()`, `main()` |
 | Search registry coordinator/recovery | `company_registry/search_authoritative.py`, `search_run_recovery.py`, `search_run_metadata.py` | `AuthoritativeSearchSession`, exact interrupted-run resume, transactional authorization evidence, durable query/result and budget snapshots, `reconcile_orphaned_search_run()` |
+| Search publication/recovery | `company_registry/search_exports.py`, `search_export_recovery.py` | `publish_search_run()`, `verify_search_run_publication()`, `recover_finalizing_search_run()`, `recover_terminal_search_exports()` |
 | Registry schema/storage | `company_registry/schema.py`, `storage.py` | `SCHEMA_VERSION`, `open_registry()`, `open_registry_readonly()`, explicit `initialize_registry()`/`migrate_registry()` |
 | Registry resolution | `company_registry/models.py`, `normalization.py`, `resolver.py`, `repository.py`, `service.py` | `IdentityObservation`, `Resolution`, `RegistryService` |
 | Lifecycle/leases | `company_registry/run_lifecycle.py`, `run_lease.py` | guarded transitions and writer fencing |
@@ -37,10 +40,13 @@ numbers.
 - Company Search: `test_search_run_config.py`, `test_search_query_ledger.py`,
   `test_search_run_lifecycle.py`, `test_search_transactional_budget.py`,
   `test_search_resume_recovery.py`, `test_search_provider_authorization.py`,
+  `test_search_browser.py`, `test_official_site_classifier.py`,
+  `test_search_exports.py`, `test_search_release.py`,
   `test_google_search_discovery.py`, and
   `test_search_authoritative_integration.py`;
-  the GS-02 design specifies the remaining outcome, authorization, publication,
-  and browser test layers.
+  the GS-02 design specifies the remaining enrichment and acceptance layers.
+- Shared release locking: `tests/test_production_lock.py` plus
+  `tests/test_local_release.py` and `tests/test_search_release.py`.
 - Registry: files beginning `tests/test_company_registry_` plus source-specific
   integration tests.
 - Job Search: `tests/test_job_search.py` and focused `job_search` feature tests.

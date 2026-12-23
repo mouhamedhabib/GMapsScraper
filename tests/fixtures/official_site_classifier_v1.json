@@ -1,0 +1,16 @@
+[
+  {"id":"official-root","title":"Acme","url":"https://acme.test/","decision":"ACCEPT","reason":"TITLE_DOMAIN_BRAND_MATCH"},
+  {"id":"official-about","title":"Acme | Software","url":"https://www.acme.test/about","decision":"ACCEPT","reason":"TITLE_DOMAIN_BRAND_MATCH"},
+  {"id":"shared-corporate-domain","title":"Acme Sousse","url":"https://acme.test/locations/sousse","decision":"REVIEW","reason":"INSUFFICIENT_OFFICIAL_SITE_EVIDENCE"},
+  {"id":"branch-brand","title":"Acme Tunis - Home","url":"https://acme.test/tunis","decision":"REVIEW","reason":"INSUFFICIENT_OFFICIAL_SITE_EVIDENCE"},
+  {"id":"social","title":"Acme","url":"https://www.linkedin.com/company/acme","decision":"REJECT","reason":"BLOCKED_DOMAIN"},
+  {"id":"job-board","title":"Acme Jobs","url":"https://indeed.com/jobs?q=acme","decision":"REJECT","reason":"BLOCKED_DOMAIN"},
+  {"id":"directory","title":"Top 10 Software Companies in Tunis","url":"https://directory.test/tunis","decision":"REJECT","reason":"AGGREGATOR_TITLE"},
+  {"id":"article","title":"Best Software Companies","url":"https://publisher.test/blog/software-companies","decision":"REJECT","reason":"AGGREGATOR_TITLE"},
+  {"id":"opaque-goto","title":"Acme","url":"https://www.google.com/goto?id=opaque","raw_url":"https://www.google.com/goto?id=opaque","resolution_error":"GOOGLE_GOTO_UNRESOLVED","decision":"REVIEW","reason":"OPAQUE_GOOGLE_REDIRECT"},
+  {"id":"idn-official","title":"Bücher","url":"https://bücher.test/","decision":"ACCEPT","reason":"TITLE_DOMAIN_BRAND_MATCH"},
+  {"id":"malformed","title":"Acme","url":"not a url","decision":"REJECT","reason":"MALFORMED_URL"},
+  {"id":"document","title":"Acme","url":"https://acme.test/brochure.PDF?download=1","decision":"REJECT","reason":"DOCUMENT_RESULT"},
+  {"id":"missing-title","title":"","url":"https://acme.test/","decision":"REVIEW","reason":"MISSING_TITLE"},
+  {"id":"duplicate-origin-case","title":"Acme","url":"HTTPS://WWW.ACME.TEST/contact","decision":"ACCEPT","reason":"TITLE_DOMAIN_BRAND_MATCH"}
+]

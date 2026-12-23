@@ -53,6 +53,12 @@ task retains a separate approval gate.
 7. Read-only inspection may propose a new continuation plan. The prior terminal
    run is not resumed.
 
+Guarded Maps and Search release parents acquire the same non-blocking lock for
+the resolved registry. It spans source-specific preflight and verified backup,
+execution, artifact verification, and the successful post-run backup. This
+serializes release processes; it does not replace each run's fenced writer
+lease.
+
 ## Registry responsibilities
 
 The schema separates company roots, branches, normalized identities, discovery
@@ -69,6 +75,8 @@ rebuildable projections with verification contracts.
   identity decisions.
 - Required Maps exports use manifest-last publication and SQLite projection
   verification.
+- Required Search exports use their independent `search-discovery-v1`
+  manifest-last projection and never synthesize Maps qualification artifacts.
 - Terminal export recovery publishes to a separate explicit destination and
   preserves the terminal registry status and historical artifacts.
 - Unified leads, email coverage, review queues, and query observability are

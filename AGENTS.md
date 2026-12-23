@@ -9,8 +9,17 @@ NO-GO status, a remediation design, an offline defect/compatibility baseline,
 an exact query/configuration model, and a Search-owned coordinator.
 Its durable Search query ledger, typed outcomes, transactional budgets,
 eligible resume, orphan reconciliation, schema-v9 audit evidence, and
-fail-closed provider authorization gate are also wired. The project does not
-send outreach automatically.
+fail-closed provider authorization gate are also wired. Search now owns an
+explicit local Chrome/ChromeDriver preflight and isolated browser lifecycle.
+Fresh authorized runs use the versioned official-site classifier with immutable
+evidence and explicit ACCEPT/REVIEW/REJECT routing.
+Search completion now publishes a Search-owned, manifest-last verified dataset;
+fenced `FINALIZING` recovery and read-only terminal export recovery rebuild it
+from durable registry evidence.
+Guarded Maps and Search release parents share one registry-derived production
+lock; Search release additionally requires schema v9, exact authorization,
+browser readiness, verified backups, and verified publication.
+The project does not send outreach automatically.
 
 ## Mandatory reading order
 
@@ -29,10 +38,10 @@ documents linked above are canonical when they disagree.
 ## Current task and navigation
 
 No implementation task is approved. GS-02 remediation design and
-**GS02-IMP-00** through **GS02-IMP-07** are complete. **GS02-IMP-08**, the
-Search browser configuration/readiness task, is the exact next
-proposed task and is pending operator approval. Do not begin it merely because
-it appears in the roadmap or design.
+**GS02-IMP-00** through **GS02-IMP-11** are complete. **GS02-IMP-12**, the
+schema-v10 contact-enrichment provenance task, is
+the exact next proposed task and is pending operator approval. Do not begin it
+merely because it appears in the roadmap or design.
 
 - Project facts and boundaries: [`docs/core/PROJECT_CONTEXT.md`](docs/core/PROJECT_CONTEXT.md)
 - Architecture and data flow: [`docs/core/ARCHITECTURE.md`](docs/core/ARCHITECTURE.md)

@@ -60,10 +60,17 @@
 - Preview output cannot authorize publication.
 - Required Maps discovery/employment/mission outputs are derived from committed
   SQLite decisions/assessments, staged safely, and committed by manifests.
+- Required Search publication is the immutable
+  `search-discovery-v1/<run-id>/` dataset: accepted companies, review candidates,
+  run summary, then manifest. It is derived only from committed Search evidence
+  and contains no synthetic Maps qualification artifacts.
 - A manifest carries the information needed to validate hashes, row counts,
   provenance/order, policy, and projection consistency.
 - Recovery never overwrites a differing historical dataset. Terminal recovery
   uses an explicit separate destination and preserves database terminal state.
+- A Search run remains `FINALIZING` until its dataset verifies. Fenced recovery
+  may finish that publication and derive its terminal state; terminal recovery
+  is read-only with respect to run status.
 - Unified exports deduplicate by authoritative `company_id`, not display name.
 
 ## Qualification

@@ -13,7 +13,6 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from company_registry.discovery_adapter import RegistryUnavailableError
-from company_registry.exports import export_new_companies
 from company_registry.maps_authoritative import (
     AuthoritativeMapsSession,
     maps_observation,
@@ -143,7 +142,10 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             exported = next(DictReader(handle))
         self.assertEqual(exported["source_system"], "GOOGLE_SEARCH")
         self.assertTrue(exported["source_record_key"].startswith("domain:"))
-        self.assertEqual(exported["classification"], "NEW")
+        self.assertEqual(
+            exported["decision_id"],
+            result["authoritative_export"]["decision_ids"][0],
+        )
 
     def test_maps_then_search_and_search_then_maps_share_company_registry(self):
         maps = self.maps_session("maps-first")
@@ -219,9 +221,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         self.assertEqual(session.budget_snapshot().committed_new, 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM branches"), 1)
-        session.complete()
-        with session.export_result["csv"].open(newline="", encoding="utf-8-sig") as handle:
-            self.assertEqual(len(list(DictReader(handle))), 1)
+        session.fail("INTERRUPTED")
 
     def test_same_run_cross_run_and_failed_commit_budget_semantics(self):
         observation = self.search_observation()
@@ -355,7 +355,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         session = self.search_session("export-failure")
         session.resolve(self.search_observation(), RunAcceptanceBudget(1))
         with patch(
-            "company_registry.search_authoritative.export_new_companies",
+            "company_registry.search_authoritative.publish_search_run",
             side_effect=OSError("disk full"),
         ):
             with self.assertRaisesRegex(OSError, "disk full"):
@@ -364,10 +364,10 @@ class SearchAuthoritativeIntegrationTests(TestCase):
             "SELECT count(*) FROM discovery_run_decisions "
             "WHERE run_id='export-failure' AND classification='NEW'"
         ), 1)
-        rebuilt = export_new_companies(
-            self.database, "export-failure", self.exports,
-        )
-        self.assertEqual(rebuilt["rows"], 1)
+        self.assertEqual(self.scalar(
+            "SELECT count(*) FROM discovery_runs "
+            "WHERE run_id='export-failure' AND status='FINALIZING'"
+        ), 1)
 
     def test_search_coordinator_owns_configuration_lease_and_heartbeat(self):
         independent = self.search_session("owned-not-inherited")

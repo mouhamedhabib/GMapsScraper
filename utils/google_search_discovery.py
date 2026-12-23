@@ -40,6 +40,7 @@ from company_registry.discovery_adapter import (
     parse_discovery_mode,
 )
 from company_registry.normalization import canonical_json
+from company_registry.storage import open_registry_readonly
 from company_registry.search_authoritative import (
     AuthoritativeSearchSession,
     DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
@@ -61,7 +62,26 @@ from utils.search_query_outcomes import (
     SearchTerminationReason,
     classify_query_exception,
 )
-from utils.provider_authorization import validate_provider_authorization_document
+from utils.provider_authorization import (
+    DISCOVERY_CLASSIFIER_VERSION,
+    LEGACY_DISCOVERY_CLASSIFIER_VERSION,
+    validate_provider_authorization_document,
+)
+from utils.official_site_classifier import (
+    OfficialSiteDecision,
+    classify_official_site,
+)
+from utils.search_browser import (
+    SearchBrowserCleanupError,
+    SearchBrowserConfig,
+    SearchBrowserError,
+    SearchBrowserReadinessError,
+    SearchBrowserSession,
+    SearchBrowserUnavailableError,
+    build_search_chrome_driver,
+    config_with_windowed,
+    preflight_search_browser,
+)
 
 try:
     from utils.build_leads import clean_value, website_domain
@@ -317,6 +337,21 @@ def normalize_discovery(row):
     }
 
 
+def normalize_classified_discovery(row):
+    """Normalize a classifier-accepted row without reapplying legacy policy."""
+    source_url = clean_value(row.get("source_url") or row.get("website"))
+    source_query = ";".join(split_provenance(row.get("source_query")))
+    return {
+        "company_name": company_name_from_title(row.get("company_name")),
+        "website": normalized_website(source_url),
+        "source": "google_search",
+        "source_query": source_query,
+        "source_url": source_url,
+        **extract_queries_geography(source_query),
+        "added_at": clean_value(row.get("added_at")),
+    }
+
+
 def merge_discoveries(existing_rows, new_rows):
     """Merge discoveries by normalized domain while preserving query evidence."""
     merged = []
@@ -419,15 +454,16 @@ def load_queries(path):
     return queries
 
 
-def create_chrome_driver(windowed=False):
-    from selenium import webdriver
-
-    options = webdriver.ChromeOptions()
-    if not windowed:
-        options.add_argument("--headless=new")
-    options.add_argument("--disable-popup-blocking")
-    options.add_argument("--window-size=1440,1200")
-    return webdriver.Chrome(options=options)
+def create_chrome_driver(
+    windowed=False,
+    *,
+    browser_config: SearchBrowserConfig | None = None,
+    profile_directory: Path,
+):
+    """Create Search Chrome from explicit preflighted local components."""
+    config = config_with_windowed(browser_config, windowed=windowed)
+    readiness = preflight_search_browser(config)
+    return build_search_chrome_driver(config, readiness, Path(profile_directory))
 
 
 def blocked_search_page(driver):
@@ -446,18 +482,33 @@ def extract_organic_results(
     resolution_cache=None,
 ):
     """Extract title/link pairs from rendered organic result containers."""
+    classify_candidates = (
+        getattr(driver, "_official_site_classification_enabled", False) is True
+    )
     rows = extract_raw_organic_results(
         driver,
         limit,
         verbose=verbose,
-        accept_result=is_suitable_company_result,
+        accept_result=(None if classify_candidates else is_suitable_company_result),
+        include_incomplete=classify_candidates,
+        include_diagnostics=classify_candidates,
         resolution_timeout=resolution_timeout,
         resolution_cache=resolution_cache,
     )
-    return [
-        {"company_name": row["title"], "source_url": row["url"]}
-        for row in rows
-    ]
+    normalized = []
+    for row in rows:
+        candidate = {
+            "company_name": row["title"],
+            "source_url": row["url"],
+        }
+        if classify_candidates:
+            candidate.update({
+                key: value for key, value in row.items()
+                if key not in {"title", "url", "outer_html", "href_attribute",
+                               "href_property"}
+            })
+        normalized.append(candidate)
+    return normalized
 
 
 def read_current_search_results(
@@ -615,6 +666,7 @@ def discover_companies(
     acceptance_budget=None,
     max_new_per_query=None,
     query_plan: CompanySearchQueryPlan | None = None,
+    browser_config: SearchBrowserConfig | None = None,
 ):
     """Run all queries, merge unique domains, and checkpoint after each query."""
     query_file = Path(query_file)
@@ -622,6 +674,10 @@ def discover_companies(
     query_plan = query_plan or load_company_search_query_plan(query_file)
     queries = list(query_plan.queries)
     authoritative = authoritative_session is not None
+    classifier_version = (
+        authoritative_session.provider_authorization.classifier_version
+        if authoritative else None
+    )
     discoveries = (
         [] if authoritative or rebuild
         else merge_discoveries(read_discoveries(output_path), [])
@@ -653,23 +709,41 @@ def discover_companies(
         ]
         if not scheduled_queries:
             return SearchDiscoveryResult(discoveries, tuple(query_results))
+    if driver_factory is not None:
+        browser = SearchBrowserSession.for_injected_driver(
+            windowed=windowed,
+            driver_factory=driver_factory,
+        )
+    else:
+        browser = SearchBrowserSession(
+            config_with_windowed(browser_config, windowed=windowed),
+        )
     driver = None
     live_stop: SearchDiscoveryExecutionError | None = None
     resolution_cache = {}
     try:
         try:
-            driver = (driver_factory or create_chrome_driver)(windowed=windowed)
+            browser.__enter__()
+            driver = browser.driver
         except Exception as error:
             if authoritative:
                 raise
             raise SearchDiscoveryExecutionError(
-                SearchTerminationReason.FATAL_FAILURE,
+                (
+                    SearchTerminationReason.BROWSER_UNAVAILABLE
+                    if isinstance(error, SearchBrowserError)
+                    else SearchTerminationReason.FATAL_FAILURE
+                ),
                 discoveries,
-                exit_code=1,
+                exit_code=(3 if isinstance(error, SearchBrowserError) else 1),
                 error_type=type(error).__name__,
             ) from error
         try:
             driver._google_result_url_cache = resolution_cache
+            driver._official_site_classification_enabled = (
+                authoritative
+                and classifier_version == DISCOVERY_CLASSIFIER_VERSION
+            )
         except Exception:
             pass
         for scheduled_index, (query_index, query) in enumerate(scheduled_queries):
@@ -687,6 +761,7 @@ def discover_companies(
                     "inspected": 0, "known": 0, "same_run": 0, "new": 0,
                     "updated": 0, "branch": 0, "ambiguous": 0,
                     "quarantined": 0, "limit": 0, "query_limit": 0,
+                    "review": 0, "rejected": 0,
                 }
                 page_start = 0
                 page_attempts = 0
@@ -762,6 +837,39 @@ def discover_companies(
                                 break
                             query_stats["inspected"] += 1
                             result_identity = search_result_identity(row)
+                            if classifier_version == DISCOVERY_CLASSIFIER_VERSION:
+                                classification = classify_official_site(row)
+                                authoritative_session.record_result_classification(
+                                    query_index, result_identity, classification,
+                                )
+                                if classification.decision is OfficialSiteDecision.REVIEW:
+                                    authoritative_session.record_result_outcome(
+                                        query_index,
+                                        result_identity,
+                                        inspected=True,
+                                        outcome="REVIEW",
+                                        rejection_reason=";".join(
+                                            classification.reason_codes
+                                        ),
+                                    )
+                                    query_stats["review"] += 1
+                                    continue
+                                if classification.decision is OfficialSiteDecision.REJECT:
+                                    authoritative_session.record_result_outcome(
+                                        query_index,
+                                        result_identity,
+                                        inspected=True,
+                                        outcome="REJECTED",
+                                        rejection_reason=";".join(
+                                            classification.reason_codes
+                                        ),
+                                    )
+                                    query_stats["rejected"] += 1
+                                    continue
+                            elif classifier_version != LEGACY_DISCOVERY_CLASSIFIER_VERSION:
+                                raise RuntimeError(
+                                    "Unsupported persisted Search classifier version"
+                                )
                             authoritative_session.record_result_outcome(
                                 query_index, result_identity, inspected=True,
                             )
@@ -780,7 +888,12 @@ def discover_companies(
                             )
                             query_stats[outcome.outcome] += 1
                             if outcome.outcome == "new":
-                                normalized = normalize_discovery({
+                                normalizer = (
+                                    normalize_classified_discovery
+                                    if classifier_version == DISCOVERY_CLASSIFIER_VERSION
+                                    else normalize_discovery
+                                )
+                                normalized = normalizer({
                                     **dict(row), "added_at": observation.observed_at,
                                 })
                                 if normalized is not None:
@@ -975,11 +1088,7 @@ def discover_companies(
             if scheduled_index + 1 < len(scheduled_queries) and delay:
                 sleep(delay)
     finally:
-        if driver is not None:
-            try:
-                driver.quit()
-            except Exception:
-                pass
+        browser.__exit__(*sys.exc_info())
     if incremental:
         print("Overall:")
         print(f"Queries processed: {overall['queries']}")
@@ -1043,11 +1152,28 @@ def run_search_discovery(
                 "authorized Search requires an explicit --registry-run-id or "
                 "--registry-resume-run-id"
             )
+        expected_classifier_version = DISCOVERY_CLASSIFIER_VERSION
+        if registry_resume_run_id:
+            connection = open_registry_readonly(registry_database)
+            try:
+                metadata = connection.execute(
+                    "SELECT classifier_version FROM discovery_run_metadata "
+                    "WHERE run_id=?",
+                    (registry_resume_run_id,),
+                ).fetchone()
+            finally:
+                connection.close()
+            if metadata is None:
+                raise ValueError(
+                    "resumed Search run has no persisted classifier identity"
+                )
+            expected_classifier_version = metadata["classifier_version"]
         authorization = validate_provider_authorization_document(
             provider_authorization_document,
             configuration=configuration,
             run_id=effective_run_id,
             event_type=("RESUME" if registry_resume_run_id else "START"),
+            expected_classifier_version=expected_classifier_version,
         )
         session = AuthoritativeSearchSession(
             registry_database,
@@ -1105,7 +1231,15 @@ def run_search_discovery(
     except BaseException as error:
         if session is not None and not session.closed:
             try:
-                fatal_error = not isinstance(error, (KeyboardInterrupt, SystemExit))
+                fatal_error = not isinstance(
+                    error,
+                    (
+                        KeyboardInterrupt,
+                        SystemExit,
+                        SearchBrowserReadinessError,
+                        SearchBrowserUnavailableError,
+                    ),
+                )
                 session.finalize_outcome(
                     session.derive_run_outcome(fatal_error=fatal_error)
                 )
@@ -1129,6 +1263,21 @@ def parse_arguments():
     parser.add_argument("--timeout", type=float, default=15)
     parser.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--windowed", action="store_true")
+    parser.add_argument(
+        "--chrome-binary", type=Path,
+        default=SearchBrowserConfig().chrome_binary,
+        help="Explicit existing Chrome executable for company Search",
+    )
+    parser.add_argument(
+        "--chromedriver", type=Path,
+        default=SearchBrowserConfig().chromedriver,
+        help="Explicit existing ChromeDriver executable for company Search",
+    )
+    parser.add_argument(
+        "--search-profile", type=Path,
+        help=("Protected persistent Search-only profile; omitted uses one "
+              "isolated temporary profile per run"),
+    )
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument(
         "--incremental", action="store_true",
@@ -1185,6 +1334,8 @@ def parse_arguments():
         parser.error("--delay must be zero or greater")
     if arguments.timeout <= 0:
         parser.error("--timeout must be greater than zero")
+    if arguments.search_profile is not None and not arguments.windowed:
+        parser.error("--search-profile requires --windowed")
     if arguments.max_new_per_query is not None and arguments.max_new_per_query < 1:
         parser.error("--max-new-per-query must be greater than zero")
     if not arguments.query_file.is_file():
@@ -1243,6 +1394,16 @@ def main():
             verbose=arguments.verbose,
             rebuild=arguments.rebuild,
             incremental=arguments.incremental,
+            browser_config=SearchBrowserConfig(
+                chrome_binary=getattr(
+                    arguments, "chrome_binary", SearchBrowserConfig().chrome_binary,
+                ),
+                chromedriver=getattr(
+                    arguments, "chromedriver", SearchBrowserConfig().chromedriver,
+                ),
+                windowed=arguments.windowed,
+                profile_directory=getattr(arguments, "search_profile", None),
+            ),
         )
     except SearchDiscoveryIncompleteError as error:
         if error.run_outcome is None:
@@ -1252,6 +1413,9 @@ def main():
     except SearchDiscoveryExecutionError as error:
         print(str(error), file=sys.stderr)
         return error.exit_code
+    except SearchBrowserError as error:
+        print(f"Google Search browser interrupted: {error}", file=sys.stderr)
+        return 1 if isinstance(error, SearchBrowserCleanupError) else 3
     except KeyboardInterrupt:
         print("Authoritative Search interrupted by operator.", file=sys.stderr)
         return 130

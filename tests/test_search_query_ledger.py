@@ -89,7 +89,7 @@ class SearchQueryLedgerTests(TestCase):
     def test_completed_queries_persist_ledger_results_outcomes_and_links(self):
         def search(_driver, query, *_args, **_kwargs):
             location = "tunis.test" if "Tunis" in query else "sousse.test"
-            return [row(f"Company {location}", location)], ""
+            return [row(location.split(".", 1)[0].title(), location)], ""
 
         result = self.execute_search("durable-success", search)
 
@@ -140,7 +140,7 @@ class SearchQueryLedgerTests(TestCase):
                 )
 
     def test_duplicate_results_are_idempotent_and_latest_outcome_is_durable(self):
-        duplicate = row("Duplicate Company", "duplicate.test")
+        duplicate = row("Duplicate", "duplicate.test")
 
         result = self.execute_search(
             "durable-duplicate",

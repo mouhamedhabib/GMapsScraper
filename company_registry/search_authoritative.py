@@ -17,27 +17,17 @@ from company_registry.discovery_adapter import (
     RegistryUnavailableError,
     parse_discovery_mode,
 )
-from company_registry.exports import (
-    FailureInjector,
-    export_new_companies,
-    export_qualified_leads,
-    verify_export_manifest,
-    verify_run_exports,
-)
 from company_registry.models import (
     Classification,
     IdentityObservation,
     ResolutionAction,
 )
 from company_registry.normalization import canonical_json, normalize_domain
-from company_registry.qualification import (
-    DEFAULT_QUALIFICATION_POLICY,
-    assess_run,
-    qualification_policy,
-)
+from company_registry.search_exports import FailureInjector, publish_search_run
 from company_registry.query_observability import (
     finish_query_attempt,
     record_discovered_results,
+    record_result_classification,
     record_result_outcome,
     start_query_attempt,
 )
@@ -263,9 +253,6 @@ class AuthoritativeSearchSession:
         self.lease_owner = lease_owner or f"search-writer-{uuid4()}"
         self._now = now_provider or (lambda: datetime.now(timezone.utc))
         self.adapter = AuthoritativeDiscoveryAdapter(self.database, mode=self.mode)
-        self.qualification_policy = qualification_policy(
-            DEFAULT_QUALIFICATION_POLICY.version
-        )
         self.export_result: dict | None = None
         self.qualification_result: dict | None = None
         self.qualified_export_results: dict[str, dict] = {}
@@ -581,6 +568,38 @@ class AuthoritativeSearchSession:
                 f"Durable Search result outcome failed: {type(error).__name__}: {error}"
             ) from error
 
+    def record_result_classification(
+        self,
+        query_index: int,
+        result_identity: str,
+        classification,
+    ) -> None:
+        if (
+            classification.classifier_version
+            != self.provider_authorization.classifier_version
+        ):
+            raise RegistryUnavailableError(
+                "Classification version does not match provider authorization"
+            )
+        try:
+            record_result_classification(
+                self.database,
+                self.run_id,
+                query_index,
+                result_identity,
+                self.lease_owner,
+                classifier_version=classification.classifier_version,
+                decision=classification.decision.value,
+                reason_codes=classification.reason_codes,
+                evidence=classification.evidence,
+                evidence_hash=classification.evidence_hash,
+            )
+        except Exception as error:
+            raise RegistryUnavailableError(
+                "Durable Search result classification failed: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+
     def resolve(
         self,
         observation: IdentityObservation,
@@ -645,7 +664,7 @@ class AuthoritativeSearchSession:
         status: str = "SUCCESS",
         failure_injector: FailureInjector | None = None,
     ) -> dict:
-        """Keep transitional publication compatible until Search IMP-10."""
+        """Publish and verify the Search-owned dataset before terminal status."""
         if self._closed:
             raise RuntimeError(f"Discovery run {self.run_id!r} is already closed")
         if status not in {"SUCCESS", "PARTIAL"}:
@@ -653,45 +672,18 @@ class AuthoritativeSearchSession:
         primary_error = None
         try:
             self._transition("FINALIZING")
-
-            def inject(artifact: str) -> FailureInjector | None:
-                if failure_injector is None:
-                    return None
-                return lambda point: failure_injector(f"{artifact}:{point}")
-
-            export_new_companies(
+            publication = publish_search_run(
                 self.database,
                 self.run_id,
                 self.export_directory,
-                failure_injector=inject("discovery"),
-                verified_maps_publication=True,
+                intended_status=status,
+                failure_injector=failure_injector,
             )
-            self.qualification_result = assess_run(
-                self.database, self.run_id, policy=self.qualification_policy,
-            )
-            for purpose in ("employment", "mission"):
-                export_qualified_leads(
-                    self.database,
-                    self.run_id,
-                    self.export_directory,
-                    purpose=purpose,
-                    policy_version=self.qualification_policy.version,
-                    failure_injector=inject(purpose),
-                )
-            verified = verify_run_exports(
-                self.database,
-                self.run_id,
-                self.export_directory,
-                policy_version=self.qualification_policy.version,
-            )
-            self.export_result = verified["discovery"]
-            self.qualified_export_results = {
-                purpose: verified[purpose] for purpose in ("employment", "mission")
-            }
-            for result in verified.values():
-                verify_export_manifest(result["manifest"])
+            self.export_result = publication
+            self.qualification_result = None
+            self.qualified_export_results = {}
             if failure_injector:
-                failure_injector("after_exports_verified_before_success")
+                failure_injector("after_dataset_verified_before_terminal")
             self._transition(status)
             self._closed = True
             return self.export_result

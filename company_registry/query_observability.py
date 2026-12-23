@@ -165,6 +165,74 @@ def record_discovered_results(
         connection.close()
 
 
+def record_result_classification(
+    database: str | Path,
+    run_id: str,
+    query_index: int,
+    result_identity: str,
+    lease_owner: str,
+    *,
+    classifier_version: str,
+    decision: str,
+    reason_codes: tuple[str, ...],
+    evidence: dict[str, object],
+    evidence_hash: str,
+) -> None:
+    """Append or exactly replay immutable classification evidence."""
+    if decision not in {"ACCEPT", "REVIEW", "REJECT"}:
+        raise ValueError(f"Unsupported classification decision: {decision}")
+    if not classifier_version.strip() or not reason_codes:
+        raise ValueError("Classification version and reason codes are required")
+    reason_codes_json = canonical_json(list(reason_codes))
+    evidence_json = canonical_json(evidence)
+    if len(reason_codes_json) > 2048 or len(evidence_json) > 4096:
+        raise ValueError("Classification evidence exceeds schema-v9 bounds")
+    if sha256(evidence_json.encode("utf-8")).hexdigest() != evidence_hash:
+        raise ValueError("Classification evidence hash does not match evidence")
+
+    result_key = stable_result_key(result_identity)
+    classification_id = sha256(
+        f"{run_id}\0{query_index}\0{result_key}\0{classifier_version}".encode("utf-8")
+    ).hexdigest()
+    classified_at = datetime.now(timezone.utc).isoformat()
+    expected = (
+        classification_id, decision, reason_codes_json, evidence_json, evidence_hash,
+    )
+    connection = _writer_connection(database, run_id, lease_owner)
+    try:
+        connection.execute(
+            """INSERT OR IGNORE INTO discovery_result_classifications
+               (classification_id, run_id, query_index, result_key,
+                classifier_version, decision, reason_codes_json, evidence_json,
+                evidence_hash, classified_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                classification_id, run_id, query_index, result_key,
+                classifier_version, decision, reason_codes_json, evidence_json,
+                evidence_hash, classified_at,
+            ),
+        )
+        stored = connection.execute(
+            """SELECT classification_id, decision, reason_codes_json,
+                      evidence_json, evidence_hash
+                 FROM discovery_result_classifications
+                WHERE run_id=? AND query_index=? AND result_key=?
+                  AND classifier_version=?""",
+            (run_id, query_index, result_key, classifier_version),
+        ).fetchone()
+        if stored is None or tuple(stored) != expected:
+            raise RuntimeError(
+                "Immutable classification replay conflicts with persisted evidence"
+            )
+        connection.commit()
+    except BaseException:
+        if connection.in_transaction:
+            connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
 def record_result_outcome(
     database: str | Path,
     run_id: str,

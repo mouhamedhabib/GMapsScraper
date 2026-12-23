@@ -29,7 +29,10 @@ without inventing that mapping:
 - `utils/google_maps_scraper.py` — `GoogleMaps` browser/result collection.
 - `utils/threading_controller.py` — worker scheduling and terminal observability.
 - `local_release.py` — guarded `run`, `resume`, `inspect`, backup, and export
-  recovery orchestration.
+  recovery orchestration; run/resume hold the registry-derived shared release
+  lock without changing Maps command construction.
+- `company_registry/production_lock.py` — release-parent serialization shared
+  with guarded Search; it complements the per-run writer lease.
 - `company_registry/maps_authoritative.py` — authoritative session, lease,
   configuration, lifecycle, and finalization.
 - `company_registry/partial_inspection.py` — read-only terminal inspection and
@@ -66,6 +69,12 @@ Start with the exact behavior under change. Key suites include:
 
 All write tests must use temporary isolated resources. Live Maps calls are not
 part of offline verification.
+
+The shared release lock is non-blocking and held from run-selection/pre-backup
+checks through artifact verification and the successful post-run backup. A
+contending guarded Maps or Search release fails before backup or launch. Kernel
+ownership ends on normal exit or process death; the retained lock file is not
+ownership.
 
 ## Operational constraints
 

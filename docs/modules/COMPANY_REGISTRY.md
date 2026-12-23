@@ -15,7 +15,9 @@ GS02-IMP-06 composes exact interrupted-run resume with a Search-only atomic
 orphan reconciler while preserving Maps resume defaults. GS02-IMP-07 adds v9
 immutable Search metadata and result-classification tables, append-only
 authorization events, and transactional recording hooks. Search-specific
-publication remains a later task; proposed v10 contact additions remain design.
+publication/recovery is implemented, and guarded Maps/Search release parents
+now share a registry-derived OS lock. Proposed v10 contact additions remain
+design.
 
 ## Core interfaces
 
@@ -24,6 +26,7 @@ publication remains a later task; proposed v10 contact additions remain design.
 - Resolution: `normalization.py`, `resolver.py`, `repository.py`, `service.py`.
 - Source adapters: `maps_authoritative.py`, `search_authoritative.py`,
   `search_run_recovery.py`, `search_run_metadata.py`, `discovery_adapter.py`.
+- Release serialization: `production_lock.py`.
 - Qualification: `qualification.py` and immutable assessments.
 - Publication: `exports.py`, `export_recovery.py`, `unified_export.py`.
 - Read-only reporting: `email_reporting.py`, `query_observability.py`,
@@ -61,8 +64,9 @@ Database tests must use temporary copies or temporary new registries.
   authorization metadata is v9-only, and runtime never migrates either schema.
 - Exact deterministic policy intentionally favors review/false splits over
   unsafe merges in ambiguous cases.
-- SQLite writer concurrency is deliberately bounded; the Maps release path uses
-  one fenced writer. GS-02 does not assume different run leases make concurrent
-  writers safe and proposes serialized guarded production releases.
+- SQLite writer concurrency is deliberately bounded. Source run leases fence
+  individual writers, while guarded Maps/Search release parents serialize by
+  resolved registry path; neither contract proves arbitrary direct concurrent
+  writers safe.
 - Registry evidence and qualification do not prove contact permission,
   deliverability, hiring, or market demand.

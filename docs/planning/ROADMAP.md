@@ -14,10 +14,14 @@
 | 10 | GS02-IMP-05 transactional budgets and registry deduplication | Complete | Global/per-query limits commit atomically with accepted registry decisions; authoritative Search bypasses legacy dedup |
 | 11 | GS02-IMP-06 eligible resume and orphan reconciliation | Complete | Exact configuration, ledger, lease, and durable budget state gate recovery; stale running work reconciles atomically |
 | 12 | GS02-IMP-07 schema-v9 audit evidence and provider gate | Complete | Exact authorization rejects before run/browser; immutable metadata and append-only authorization evidence pass offline tests |
-| 13 | Google Search remediation tasks GS02-IMP-08 through -13 | Unapproved | Small tasks pass their documented dependencies and offline acceptance criteria |
-| 14 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
-| 15 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
-| 16 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
+| 13 | GS02-IMP-08 explicit Search browser readiness/lifecycle | Complete | Explicit compatible local paths, isolated profiles, bounded replacement, typed interruption, and cleanup pass offline tests |
+| 14 | GS02-IMP-09 official-site classifier and review routing | Complete | Versioned deterministic decisions, immutable bounded evidence, and ACCEPT-only registry resolution pass offline tests |
+| 15 | GS02-IMP-10 Search publication and recovery | Complete | Search-owned manifest-last projection, truthful finalization, and non-overwriting recovery pass offline tests |
+| 16 | GS02-IMP-11 guarded release, backup, and shared release lock | Complete | Maps/Search wrappers serialize by registry; Search preflight, verified backups, and publication checks pass offline regressions |
+| 17 | Google Search remediation tasks GS02-IMP-12 through -13 | Unapproved | Small tasks pass their documented dependencies and offline acceptance criteria |
+| 18 | Independent Search acceptance/canary | Gated; not started | Offline matrix passes and a separate provider-authorized canary is approved |
+| 19 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
+| 20 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
 
 Google Maps remains the stabilized production baseline while Search is
 investigated. Batch 03 Maps operation is a separate operator workflow with its

@@ -25,6 +25,10 @@ from company_registry.partial_inspection import (
     inspect_terminal_run,
     inspection_json,
 )
+from company_registry.production_lock import (
+    ProductionReleaseLockError,
+    production_release_lock,
+)
 from company_registry.maps_authoritative import (
     DEFAULT_MAX_CONSECUTIVE_QUERY_FAILURES,
     DEFAULT_MAX_RUNTIME_MINUTES,
@@ -324,6 +328,42 @@ def execute_release(
             validate_wslg_display()
         except ValueError as error:
             raise LocalReleaseError(str(error)) from error
+    try:
+        with production_release_lock(
+            registry, owner=f"maps:{args.command}:{args.run_id}",
+        ):
+            return _execute_locked_release(
+                args,
+                registry=registry,
+                query_file=query_file,
+                runner=runner,
+                stack_interval=stack_interval,
+                show_browser=show_browser,
+                visit_company_websites=visit_company_websites,
+                suggested_extensions=suggested_extensions,
+                query_delay_seconds=query_delay_seconds,
+                max_runtime_minutes=max_runtime_minutes,
+                max_consecutive_query_failures=max_consecutive_query_failures,
+            )
+    except ProductionReleaseLockError as error:
+        raise LocalReleaseError(str(error)) from error
+
+
+def _execute_locked_release(
+    args: Namespace,
+    *,
+    registry: Path,
+    query_file: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+    stack_interval: float | None,
+    show_browser: bool,
+    visit_company_websites: bool,
+    suggested_extensions,
+    query_delay_seconds: float,
+    max_runtime_minutes: float,
+    max_consecutive_query_failures: int,
+) -> dict[str, object]:
+    """Execute Maps backup/run/verification while the shared lock is held."""
     _validate_run_selection(registry, args.run_id, args.command == "resume")
     pre_backup = create_verified_backup(
         registry, args.backup_directory, label=f"pre-{args.run_id}"

@@ -10,13 +10,15 @@ from typing import Mapping
 
 from company_registry.normalization import payload_hash
 from utils.search_run_config import SearchRunConfiguration
+from utils.official_site_classifier import OFFICIAL_SITE_CLASSIFIER_VERSION
 
 
 AUTHORIZATION_FORMAT_VERSION = "google-search-authorization-v1"
 SUPPORTED_POLICY_REFERENCE = "google-search-provider-policy-v1"
 GOOGLE_SEARCH_PROVIDER = "GOOGLE_SEARCH"
 COMPANY_DISCOVERY_OPERATION = "COMPANY_DISCOVERY"
-DISCOVERY_CLASSIFIER_VERSION = "legacy-search-filter-v0"
+DISCOVERY_CLASSIFIER_VERSION = OFFICIAL_SITE_CLASSIFIER_VERSION
+LEGACY_DISCOVERY_CLASSIFIER_VERSION = "legacy-search-filter-v0"
 GOOGLE_SEARCH_URL_FAMILY = "https://www.google.com/search"
 AUTHORIZATION_EVENT_TYPES = frozenset({"START", "RESUME", "RECOVER"})
 
@@ -86,6 +88,7 @@ def validate_provider_authorization_document(
     run_id: str,
     event_type: str,
     now: datetime | None = None,
+    expected_classifier_version: str = DISCOVERY_CLASSIFIER_VERSION,
 ) -> ValidatedProviderAuthorization:
     """Validate exact Google Search company-discovery authorization scope."""
     if path is None:
@@ -123,6 +126,10 @@ def validate_provider_authorization_document(
             "provider authorization fields do not match format (" + "; ".join(detail) + ")"
         )
 
+    if expected_classifier_version not in {
+        DISCOVERY_CLASSIFIER_VERSION, LEGACY_DISCOVERY_CLASSIFIER_VERSION,
+    }:
+        raise ProviderAuthorizationError("unsupported Search classifier version")
     exact = {
         "format_version": AUTHORIZATION_FORMAT_VERSION,
         "policy_reference": SUPPORTED_POLICY_REFERENCE,
@@ -133,7 +140,7 @@ def validate_provider_authorization_document(
         "query_file_sha256": configuration.query_plan.query_file_sha256,
         "query_list_sha256": configuration.query_plan.query_list_sha256,
         "run_configuration_sha256": configuration.configuration_sha256,
-        "classifier_version": DISCOVERY_CLASSIFIER_VERSION,
+        "classifier_version": expected_classifier_version,
         "allowed_mode": configuration.discovery_mode.value,
         "windowed": configuration.windowed,
         "maximum_queries": configuration.query_plan.query_count,
@@ -188,6 +195,6 @@ def validate_provider_authorization_document(
         expires_at=expires.isoformat(),
         provider=GOOGLE_SEARCH_PROVIDER,
         operation=COMPANY_DISCOVERY_OPERATION,
-        classifier_version=DISCOVERY_CLASSIFIER_VERSION,
+        classifier_version=expected_classifier_version,
         configuration_hash=configuration.configuration_sha256,
     )

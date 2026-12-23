@@ -24,13 +24,19 @@ separate boundaries. The repository does not automatically send outreach.
   derives truthful terminal run states and non-zero incomplete/failure exits;
   IMP-05 makes schema-v8 global/per-query budgets authoritative; IMP-06 adds
   eligible exact-configuration resume and atomic orphan reconciliation;
-  IMP-07 adds schema-v9 audit evidence and the provider authorization gate.
+  IMP-07 adds schema-v9 audit evidence and the provider authorization gate;
+  IMP-08 adds explicit local Chrome/ChromeDriver readiness and an isolated,
+  bounded Search browser lifecycle; IMP-09 adds versioned official-site
+  classification, immutable evidence, and explicit review/reject routing;
+  IMP-10 adds Search-owned verified publication plus `FINALIZING` and terminal
+  export recovery; IMP-11 adds guarded Search release/verified backups and one
+  registry-derived release lock shared with the Maps wrapper.
 - **Company Registry:** shared SQLite identity and evidence layer. Current code
   declares schema version 9, keeps schema 8 writable-compatible for Maps, and
   supports historical schema 6/7 read-only where explicitly implemented.
 - **Job Search:** separate Google Search path with its own SQLite state and
   workflow. It must not be conflated with company discovery.
-- **Next work:** proposed GS02-IMP-08 Search browser configuration/readiness,
+- **Next work:** proposed GS02-IMP-12 schema-v10 contact-enrichment provenance,
   pending explicit operator approval. There is no approved implementation task.
 
 ## Main boundaries
@@ -40,10 +46,11 @@ separate boundaries. The repository does not automatically send outreach.
 | Maps collection | `maps.py`, `utils/google_maps_scraper.py` |
 | Maps controlled release | `local_release.py` |
 | Company Search discovery | `utils/google_search_discovery.py` |
+| Company Search controlled release | `search_release.py` |
 | Job Search discovery | `job_search/discovery.py` |
 | Company identity and runs | `company_registry/` SQLite services |
 | Maps qualification | `company_registry/qualification.py` |
-| Registry-derived publication | `company_registry/exports.py` and specialized exporters |
+| Registry-derived publication | `company_registry/exports.py`, `search_exports.py`, and specialized exporters |
 | Lead/outreach preparation | `utils/build_leads.py`, `utils/build_outreach*.py` |
 
 ## Terms

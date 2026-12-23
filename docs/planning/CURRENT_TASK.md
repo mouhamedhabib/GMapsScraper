@@ -4,7 +4,8 @@
 
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
-on 2026-12-21; GS02-IMP-01 through GS02-IMP-07 completed on 2026-12-22. Google
+on 2026-12-21; GS02-IMP-01 through GS02-IMP-08 completed on 2026-12-22;
+GS02-IMP-09 through GS02-IMP-11 completed on 2026-12-23. Google
 Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
@@ -112,10 +113,61 @@ compatibility validation passed 92 tests; the full offline suite passed 993
 tests. No production migration, browser, network, dependency, publication,
 commit, or push occurred.
 
+GS02-IMP-08 adds `utils/search_browser.py` and replaces implicit Selenium
+Manager resolution with explicit preflighted Chrome and ChromeDriver paths,
+executable/version checks, and matching-major enforcement. Each Search run owns
+an isolated temporary profile by default; an optional persistent windowed
+profile must be permission-protected and is locked to one process. The
+Search-owned lifecycle guarantees cleanup, permits at most one explicit
+replacement, and converts readiness/creation/cleanup failures into typed
+non-success; authoritative readiness failure persists `INTERRUPTED` without
+claiming query execution. Focused Search/Maps/release validation passed 172
+tests; the full offline suite passed 1,000 tests. No browser, network,
+production registry, dependency, Maps source, commit, or push was involved.
+
+GS02-IMP-09 adds the pure `official-site-v1` classifier and a frozen corpus for
+official, shared-domain, branch, directory/social/job-board/article, opaque
+redirect, IDN, malformed, and duplicate-shaped evidence. Fresh authorized runs
+persist bounded immutable schema-v9 evidence before resolution: only `ACCEPT`
+reaches the registry resolver, while `REVIEW` and `REJECT` remain durable query
+telemetry. Exact resume retains the classifier version persisted by the run;
+legacy interrupted runs therefore do not silently switch policy. Focused
+Search/Maps validation passed 85 tests, and the full offline suite passed 1,005
+tests. No browser, network, production registry, migration, dependency, Maps
+source, commit, or push was involved.
+
+GS02-IMP-10 replaces Search's temporary Maps-shaped artifacts with the
+immutable `search-discovery-v1/<run-id>/` projection: accepted companies,
+review candidates, run summary, and a manifest committed last. Publication is
+derived from committed Search decisions, classification/routing evidence,
+query states, budgets, authorization/provenance identifiers, and exact run
+metadata; it emits no Maps qualification artifacts. `SUCCESS`/`PARTIAL` now
+requires verified publication. Fenced `FINALIZING` recovery safely rebuilds
+and derives the terminal outcome, while read-only terminal recovery publishes
+only to an explicit non-conflicting destination and preserves run status. No
+schema change was required; all tests used isolated registries. Focused
+Search/Maps validation passed 82 tests and the Search-wide suite passed 87
+tests; the full offline suite passed 1,015 tests. No production migration,
+browser, network, dependency, commit, or push was involved.
+
+GS02-IMP-11 adds `search_release.py` and the shared registry-derived
+`production_lock.py`. Guarded Search now fails closed on unsafe/protected paths,
+non-v9 registries, configuration or authorization mismatch, browser readiness,
+lock contention, backup failure, nonzero execution, non-`SUCCESS` terminal
+state, or publication mismatch. The same non-blocking kernel lock now wraps the
+existing Maps run/resume parent from run selection and verified pre-backup
+through execution, artifact verification, and successful post-backup; Maps
+command construction is unchanged. Crash release and stale lock-file semantics,
+two-process/cross-source contention, exact backup order, isolated end-to-end
+Search publication, and failure paths pass offline fixtures. Focused validation
+passed 144 tests and the complete Maps-focused regression set passed 207 tests.
+The full offline suite passed 1,029 tests. No schema change, production resource,
+browser launch, network request, dependency, commit, or push was involved.
+
 ## Proposed next task
 
-**GS02-IMP-08 — Add Search browser configuration, explicit local driver
-resolution, lifecycle wrapper, and readiness preflight**, pending explicit operator
+**GS02-IMP-12 — Add schema-v10 enrichment runs, registry-linked contact
+observations, and adapters**, pending explicit operator
 approval. Later task IDs remain unapproved and must follow the dependency order
 in the GS-02 design.
 

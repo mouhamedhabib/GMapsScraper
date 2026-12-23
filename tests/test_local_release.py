@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from company_registry.maps_authoritative import AuthoritativeMapsSession, maps_observation
+from company_registry.production_lock import production_release_lock
 from company_registry.schema import SCHEMA_VERSION
 from company_registry.storage import initialize_registry
 from utils.run_acceptance_budget import RunAcceptanceBudget
@@ -229,6 +230,23 @@ class LocalReleaseTests(TestCase):
                 side_effect=LocalReleaseError("verification failed"),
             ), self.assertRaisesRegex(LocalReleaseError, "verification failed"):
                 execute_release(args, runner=runner)
+            runner.assert_not_called()
+
+    def test_shared_release_lock_contention_prevents_maps_backup_and_launch(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = self.make_registry(root)
+            args = self.release_args(root, registry)
+            runner = Mock()
+            with production_release_lock(registry, owner="search"):
+                with (
+                    patch("local_release.create_verified_backup") as backup,
+                    self.assertRaisesRegex(
+                        LocalReleaseError, "Another guarded release",
+                    ),
+                ):
+                    execute_release(args, runner=runner)
+            backup.assert_not_called()
             runner.assert_not_called()
 
     def test_stack_watchdog_option_fails_before_backup_or_launch(self):

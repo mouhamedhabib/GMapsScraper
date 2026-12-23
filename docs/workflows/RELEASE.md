@@ -38,11 +38,19 @@ examples in `LOCAL_USAGE.md` and phase preflights do not grant approval.
 
 ## Google Search boundary
 
-No company Search release path is approved by this document. GS-01 found Search
-NO-GO, and GS-02 only designs a future guarded path. Do not transfer Maps
-release assumptions or browser availability to Search. A future canary requires
-all documented offline gates plus a separate, exact provider authorization and
-operator approval.
+`search_release.py` is the guarded company Search path for an existing schema-v9
+non-protected registry. It requires exact START/RESUME provider authorization,
+safe isolated paths, explicit compatible browser components, a verified pre-run
+backup, verified `SUCCESS` publication, and a verified post-run backup. Its
+presence does not approve a live operation or production mutation. A future
+canary still requires separate task-specific operator approval and an unexpired
+exact-scope authorization document.
+
+Guarded Maps and Search run/resume operations use the same non-blocking lock for
+the resolved registry from pre-backup validation through execution, artifact
+verification, and successful post-run backup. Lock contention fails closed.
+Process death releases kernel ownership; a leftover lock file is evidence, not
+proof of an active owner. Direct concurrent activation remains unsupported.
 
 ## Rollback and reporting
 

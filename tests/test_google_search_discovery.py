@@ -121,6 +121,19 @@ class SharedGoogleResultTests(TestCase):
             "source_url": "https://acme.test/about",
         }])
 
+    def test_authoritative_extraction_preserves_candidate_for_durable_routing(self):
+        driver = self.driver_for(
+            "Acme on LinkedIn", "https://linkedin.com/company/acme",
+        )
+        driver._official_site_classification_enabled = True
+        rows = extract_company_results(driver, 3)
+        self.assertEqual(rows, [{
+            "company_name": "Acme on LinkedIn",
+            "source_url": "https://linkedin.com/company/acme",
+            "raw_url": "https://linkedin.com/company/acme",
+            "result_index": 0,
+        }])
+
     def test_anchor_diagnostics_keep_property_attribute_and_bounded_html(self):
         raw_url = (
             "https://www.google.com/url?"

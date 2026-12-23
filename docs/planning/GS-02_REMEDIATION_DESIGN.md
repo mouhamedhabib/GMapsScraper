@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-21
 - **Scope:** Design and documentation only
-- **Implementation status:** GS02-IMP-00 through -07 complete; operational and
-  GS02-IMP-08-through-13 changes remain unapproved
+- **Implementation status:** GS02-IMP-00 through -11 complete; schema-v10 and
+  GS02-IMP-12-through-13 changes remain unapproved
 - **Target:** Independent company Google Search production readiness under
   ADR-01 Phase I
 
