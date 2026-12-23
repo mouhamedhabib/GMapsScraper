@@ -131,7 +131,7 @@ def _title_matches_domain(domain: str, title: str) -> bool:
 
 def _evidence(row: dict, domain: str) -> dict[str, object]:
     snippet = _bounded(row.get("result_snippet"), 1000)
-    return {
+    evidence = {
         "evidence_policy": CLASSIFICATION_EVIDENCE_POLICY,
         "title": _bounded(row.get("company_name") or row.get("title"), 300),
         "resolved_url": _bounded(
@@ -143,6 +143,10 @@ def _evidence(row: dict, domain: str) -> dict[str, object]:
         "resolution_error": _bounded(row.get("resolution_error"), 160),
         "snippet_sha256": sha256(snippet.encode("utf-8")).hexdigest() if snippet else "",
     }
+    provenance = _bounded(row.get("candidate_provenance"), 80)
+    if provenance:
+        evidence["candidate_provenance"] = provenance
+    return evidence
 
 
 def _result(
@@ -169,6 +173,10 @@ def classify_official_site(row: dict) -> OfficialSiteClassification:
     )
     raw_url = _bounded(row.get("raw_url"), 1200)
     error = _bounded(row.get("resolution_error"), 160)
+    displayed_domain_fallback = (
+        _bounded(row.get("candidate_provenance"), 80)
+        == "displayed-domain-fallback"
+    )
     domain = normalize_domain(url)
     evidence = _evidence(row, domain)
 
@@ -181,7 +189,10 @@ def classify_official_site(row: dict) -> OfficialSiteClassification:
         )
     if not domain or "." not in domain:
         return _result(OfficialSiteDecision.REJECT, ("MALFORMED_URL",), evidence)
-    if _opaque_google_redirect(url, raw_url, error):
+    if (
+        not displayed_domain_fallback
+        and _opaque_google_redirect(url, raw_url, error)
+    ):
         return _result(
             OfficialSiteDecision.REVIEW,
             ("OPAQUE_GOOGLE_REDIRECT", "SEARCH_RESULT_EVIDENCE_ONLY"),
@@ -213,6 +224,15 @@ def classify_official_site(row: dict) -> OfficialSiteClassification:
             evidence,
         )
     if _title_matches_domain(domain, title):
+        if displayed_domain_fallback:
+            return _result(
+                OfficialSiteDecision.REVIEW,
+                (
+                    "INSUFFICIENT_OFFICIAL_SITE_EVIDENCE",
+                    "SEARCH_RESULT_EVIDENCE_ONLY",
+                ),
+                evidence,
+            )
         return _result(
             OfficialSiteDecision.ACCEPT,
             (

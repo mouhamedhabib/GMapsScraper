@@ -1,10 +1,12 @@
 """Small, job-agnostic helpers for reading rendered Google Search results."""
 
 from dataclasses import dataclass
-from re import IGNORECASE, search
+from ipaddress import ip_address
+from re import IGNORECASE, fullmatch, search
 from socket import timeout as SocketTimeout
 from time import monotonic
 from typing import Callable, Optional
+import unicodedata
 from urllib.parse import parse_qs, urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import (
@@ -445,11 +447,45 @@ def _visible_result_text(container, selectors):
 
 
 def _displayed_domain(displayed_url_text):
-    value = (displayed_url_text or "").strip().split()[0].rstrip(" ›>")
+    value = unicodedata.normalize(
+        "NFKC", (displayed_url_text or "").strip()
+    ).split()[0].rstrip(" ›>") if (displayed_url_text or "").strip() else ""
     if not value:
         return ""
     parsed = urlsplit(value if "://" in value else "//" + value)
-    return (parsed.hostname or "").casefold().rstrip(".")
+    domain = (parsed.hostname or "").casefold().rstrip(".")
+    if not domain or parsed.username or parsed.password:
+        return ""
+    try:
+        if parsed.port is not None:
+            return ""
+    except ValueError:
+        return ""
+    try:
+        ip_address(domain)
+        return ""
+    except ValueError:
+        pass
+
+    labels = domain.split(".")
+    if len(labels) < 2 or any(not label for label in labels):
+        return ""
+    try:
+        ascii_labels = [label.encode("idna").decode("ascii") for label in labels]
+    except UnicodeError:
+        return ""
+    if sum(map(len, ascii_labels)) + len(ascii_labels) - 1 > 253:
+        return ""
+    if any(
+        len(label) > 63
+        or not fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+        for label in ascii_labels
+    ):
+        return ""
+    top_level = ascii_labels[-1]
+    if not (fullmatch(r"[a-z]{2,63}", top_level) or top_level.startswith("xn--")):
+        return ""
+    return domain
 
 
 def _google_result_date_text(snippet):
@@ -477,36 +513,59 @@ def _find_result_anchor(driver, result_index, expected_title, expected_raw_url):
     return None
 
 
+def _first_element(root, by, selector):
+    """Read an optional descendant without raising for ordinary absence."""
+    try:
+        elements = root.find_elements(by, selector)
+        return next(iter(elements), None)
+    except (AttributeError, TypeError):
+        # Retain compatibility with minimal legacy test doubles that only
+        # implement ``find_element``. Selenium elements use the branch above.
+        try:
+            return root.find_element(by, selector)
+        except Exception:
+            return None
+
+
+def _result_heading_anchor(container):
+    heading = _first_element(container, "css selector", "h3")
+    if heading is None:
+        return None, None
+    anchor = _first_element(heading, "xpath", "ancestor::a[1]")
+    return heading, anchor
+
+
 def extract_organic_results(
     driver, limit, verbose=False, accept_result: Optional[Callable] = None,
     include_incomplete=False, include_diagnostics=False,
     resolution_timeout=3.0, resolution_cache=None, open_request=None,
     source_query="", browser_resolve_goto=False, network_relay=None,
+    displayed_domain_fallback=False,
 ):
     """Return visible ``title``/``url`` pairs, optionally filtered by a callback."""
     results = []
+    seen_raw_urls = set()
     seen_urls = set()
     resolution_cache = (
         resolution_cache if resolution_cache is not None else {}
     )
-    result_count = len(
-        driver.find_elements("css selector", "div.MjjYud, div.g")
-    )
-    for result_index in range(result_count):
+    containers = driver.find_elements("css selector", "div.MjjYud, div.g")
+    for result_index, container in enumerate(containers):
         if len(results) >= limit:
             break
         try:
-            current_containers = driver.find_elements(
-                "css selector", "div.MjjYud, div.g"
-            )
-            container = current_containers[result_index]
-            heading = container.find_element("css selector", "h3")
-            anchor = heading.find_element("xpath", "ancestor::a[1]")
+            heading, anchor = _result_heading_anchor(container)
+            if heading is None or anchor is None:
+                continue
             title = (heading.text or "").strip()
             raw_url = (anchor.get_attribute("href") or "").strip()
+            if not title or not raw_url or raw_url in seen_raw_urls:
+                continue
+            seen_raw_urls.add(raw_url)
             displayed_url_text = _visible_result_text(
                 container, ("cite", "div.TbwUpd", "span.VuuXrf")
             )
+            displayed_domain = _displayed_domain(displayed_url_text)
             snippet = _visible_result_text(
                 container, ("div.VwiC3b", "div.IsZvec")
             )
@@ -552,6 +611,15 @@ def extract_organic_results(
                         ) if network_relay is not None else resolve_browser()
                     )
             url = resolution.url
+            candidate_provenance = ""
+            if (
+                displayed_domain_fallback
+                and resolution.failure_reason
+                and _google_goto_url(raw_url)
+                and displayed_domain
+            ):
+                url = f"https://{displayed_domain}/"
+                candidate_provenance = "displayed-domain-fallback"
             if (not title or not url) and not include_incomplete:
                 continue
             if url and url in seen_urls:
@@ -569,9 +637,10 @@ def extract_organic_results(
                 row["result_index"] = result_index
             if displayed_url_text:
                 row["displayed_url_text"] = displayed_url_text
-                displayed_domain = _displayed_domain(displayed_url_text)
                 if displayed_domain:
                     row["displayed_domain"] = displayed_domain
+            if candidate_provenance:
+                row["candidate_provenance"] = candidate_provenance
             if snippet:
                 row["result_snippet"] = snippet
                 date_text = _google_result_date_text(snippet)

@@ -513,6 +513,7 @@ def extract_organic_results(
         include_diagnostics=classify_candidates,
         resolution_timeout=resolution_timeout,
         resolution_cache=resolution_cache,
+        displayed_domain_fallback=True,
     )
     normalized = []
     for row in rows:

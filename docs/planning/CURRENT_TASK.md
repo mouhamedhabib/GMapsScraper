@@ -17,6 +17,39 @@ resume, release, publication, and Maps compatibility validation passed 82
 tests. No live request, browser launch, production mutation, migration,
 dependency change, commit, or push occurred.
 
+GS04-FIX-01 through GS04-FIX-03 completed offline on 2026-12-23. Company
+Search now validates displayed hostnames with IDNA-aware syntax checks, skips
+non-result containers without exception-driven probing, deduplicates repeated
+raw results, and uses a validated displayed domain as an explicitly unverified
+fallback when an opaque Google redirect cannot be resolved. Original URLs,
+resolution failures, and fallback provenance remain available to durable
+classification; fallback-only evidence cannot reach `ACCEPT`, while existing
+`REVIEW` and `REJECT` rules remain in force. The saved external HTML fixture
+produced 9 organic results and 8 validated fallback domains; Arabic follower
+text was rejected. Focused Search/shared-client/authoritative tests and Maps
+compatibility locks passed 111 tests. The raw fixture was not added to the
+repository. No live request, browser launch, production mutation, migration,
+dependency change, commit, or push occurred.
+
+WV-01 Website Verification focused audit and design completed on 2026-12-23.
+Current result classification is intentionally Search-result-only; direct-site
+email enrichment, Maps geography evidence, and shared identity resolution each
+contain reusable mechanics, but none establishes official-site ownership plus
+target-market branch evidence or persists a verification decision linked to the
+candidate. The proposed boundary is a separately authorized, versioned,
+append-only verification lifecycle between initial classification and registry
+resolution. HTTP success alone never promotes a candidate; access, TLS, and
+policy failures remain explicit inconclusive evidence without disabling TLS or
+bypassing restrictions. Foreign headquarters remain compatible with acceptance
+only when official evidence establishes the relevant local branch.
+
+No WV implementation is approved. The smallest proposed sequence is (1) a pure
+versioned evidence model/classifier plus an explicit schema migration for
+immutable verification runs and observations, then (2) coordinator, existing
+resolver/publication integration, authorization/release gates, and focused
+offline compatibility tests. Any migration, source/test change, live request,
+browser launch, or production acceptance requires separate approval.
+
 No further implementation task is approved. Do not change source/tests/schema,
 launch a browser, make live requests, mutate production, or begin hybrid work
 without a new explicit task.

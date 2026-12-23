@@ -18,12 +18,14 @@ from utils.google_search_discovery import (
 )
 from utils.google_search_client import (
     GoogleUrlResolution,
+    _displayed_domain,
     extract_organic_results as extract_raw_results,
     plausible_goto_job_result,
     provider_hint_from_query,
     resolve_google_goto_in_browser,
     resolve_google_result_url,
 )
+from utils.official_site_classifier import OfficialSiteDecision, classify_official_site
 
 
 def write_csv(path, fieldnames, rows):
@@ -133,6 +135,66 @@ class SharedGoogleResultTests(TestCase):
             "raw_url": "https://linkedin.com/company/acme",
             "result_index": 0,
         }])
+
+    def test_displayed_domain_validation_rejects_text_and_preserves_idn(self):
+        invalid = (
+            "أكثر من 840 متابع",
+            "1.2K followers",
+            "arbitrary text",
+            "bad_domain.example",
+            "-broken.example",
+            "example..com",
+            "127.0.0.1",
+        )
+        for value in invalid:
+            with self.subTest(value=value):
+                self.assertEqual(_displayed_domain(value), "")
+        self.assertEqual(_displayed_domain("münich.example › About"), "münich.example")
+        self.assertEqual(_displayed_domain("مثال.إختبار › من نحن"), "مثال.إختبار")
+
+    def test_missing_headings_and_anchors_are_skipped_without_find_exception(self):
+        no_heading = Mock()
+        no_heading.find_elements.return_value = []
+        no_anchor_heading = Mock(text="Not linked")
+        no_anchor_heading.find_elements.return_value = []
+        no_anchor = Mock()
+        no_anchor.find_elements.side_effect = lambda by, selector: (
+            [no_anchor_heading] if selector == "h3" else []
+        )
+        driver = Mock()
+        driver.find_elements.return_value = [no_heading, no_anchor]
+
+        self.assertEqual(extract_raw_results(driver, 5), [])
+        no_heading.find_element.assert_not_called()
+        no_anchor_heading.find_element.assert_not_called()
+
+    def test_duplicate_raw_result_is_resolved_only_once(self):
+        raw_url = "https://www.google.com/goto?url=opaque"
+
+        def container():
+            anchor = Mock()
+            anchor.get_attribute.return_value = raw_url
+            heading = Mock(text="Acme")
+            heading.find_elements.return_value = [anchor]
+            result = Mock()
+            result.find_elements.side_effect = lambda by, selector: (
+                [heading] if selector == "h3" else []
+            )
+            return result
+
+        driver = Mock()
+        driver.find_elements.return_value = [container(), container()]
+        resolution = GoogleUrlResolution(
+            raw_url, "GOOGLE_GOTO_BLOCKED", "http", "GOOGLE_GOTO_BLOCKED",
+        )
+        with patch(
+            "utils.google_search_client.resolve_google_result_url",
+            return_value=resolution,
+        ) as resolver:
+            rows = extract_raw_results(driver, 5, include_incomplete=True)
+
+        self.assertEqual(len(rows), 1)
+        resolver.assert_called_once()
 
     def test_anchor_diagnostics_keep_property_attribute_and_bounded_html(self):
         raw_url = (
@@ -495,7 +557,7 @@ class BrowserGotoResolutionTests(TestCase):
         browser_resolver.assert_not_called()
         self.assertEqual(rows[0]["resolution_error"], "GOOGLE_GOTO_BLOCKED")
 
-    def test_displayed_domain_does_not_become_a_target(self):
+    def test_shared_extractor_does_not_enable_company_domain_fallback(self):
         driver = SharedGoogleResultTests().driver_for(
             "Acme careers", self.raw_url
         )
@@ -512,6 +574,54 @@ class BrowserGotoResolutionTests(TestCase):
         self.assertEqual(rows[0]["displayed_domain"], "boards.greenhouse.io")
         self.assertEqual(rows[0]["url"], self.raw_url)
         self.assertEqual(rows[0]["resolution_error"], "GOOGLE_GOTO_BLOCKED")
+
+    def test_company_fallback_preserves_failure_and_routes_to_review(self):
+        driver = SharedGoogleResultTests().driver_for(
+            "Acme", self.raw_url
+        )
+        driver._official_site_classification_enabled = True
+        resolution = GoogleUrlResolution(
+            self.raw_url, "GOOGLE_GOTO_BLOCKED", "http", "GOOGLE_GOTO_BLOCKED",
+        )
+        with (
+            patch(
+                "utils.google_search_client.resolve_google_result_url",
+                return_value=resolution,
+            ),
+            patch(
+                "utils.google_search_client._visible_result_text",
+                side_effect=("acme.example › About", "Official Acme site"),
+            ),
+        ):
+            row = extract_company_results(driver, 1)[0]
+
+        self.assertEqual(row["source_url"], "https://acme.example/")
+        self.assertEqual(row["raw_url"], self.raw_url)
+        self.assertEqual(row["resolution_error"], "GOOGLE_GOTO_BLOCKED")
+        self.assertEqual(row["candidate_provenance"], "displayed-domain-fallback")
+        classification = classify_official_site(row)
+        self.assertEqual(classification.decision, OfficialSiteDecision.REVIEW)
+        self.assertEqual(
+            classification.reason_codes[0],
+            "INSUFFICIENT_OFFICIAL_SITE_EVIDENCE",
+        )
+        self.assertEqual(
+            classification.evidence["candidate_provenance"],
+            "displayed-domain-fallback",
+        )
+
+    def test_company_fallback_preserves_existing_reject_boundary(self):
+        classification = classify_official_site({
+            "company_name": "Acme on LinkedIn",
+            "source_url": "https://linkedin.com/",
+            "raw_url": self.raw_url,
+            "displayed_domain": "linkedin.com",
+            "resolution_error": "GOOGLE_GOTO_BLOCKED",
+            "candidate_provenance": "displayed-domain-fallback",
+        })
+
+        self.assertEqual(classification.decision, OfficialSiteDecision.REJECT)
+        self.assertEqual(classification.reason_codes[0], "BLOCKED_DOMAIN")
 
 
 class DiscoveryMergeTests(TestCase):
