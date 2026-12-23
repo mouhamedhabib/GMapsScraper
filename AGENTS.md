@@ -19,6 +19,8 @@ from durable registry evidence.
 Guarded Maps and Search release parents share one registry-derived production
 lock; Search release additionally requires schema v9, exact authorization,
 browser readiness, verified backups, and verified publication.
+Schema-v10 contacts and combined exports require explicit successful enrichment
+run selection; the full independent offline acceptance suite passes.
 The project does not send outreach automatically.
 
 ## Mandatory reading order
@@ -37,11 +39,10 @@ documents linked above are canonical when they disagree.
 
 ## Current task and navigation
 
-No implementation task is approved. GS-02 remediation design and
-**GS02-IMP-00** through **GS02-IMP-12** are complete. **GS02-IMP-13**, the
-explicit contact/combined export selection and independent acceptance task, is
-the exact next proposed task and is pending operator approval. Do not begin it
-merely because it appears in the roadmap or design.
+No implementation or live task is approved. GS-02 remediation design and
+**GS02-IMP-00** through **GS02-IMP-13** are complete offline. Independent
+production acceptance remains **NO-GO** until a separately approved live canary
+passes; do not begin it merely because it appears in the roadmap or design.
 
 - Project facts and boundaries: [`docs/core/PROJECT_CONTEXT.md`](docs/core/PROJECT_CONTEXT.md)
 - Architecture and data flow: [`docs/core/ARCHITECTURE.md`](docs/core/ARCHITECTURE.md)

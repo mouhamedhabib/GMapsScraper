@@ -36,8 +36,8 @@ linked document.
 
 ## Planning and workflow
 
-- [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — no active
-  implementation; proposed GS02-IMP-13 awaits approval.
+- [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — no active task;
+  IMP-13 is complete offline and a live canary awaits separate approval.
 - [`planning/ROADMAP.md`](planning/ROADMAP.md) — ordered project direction.
 - [`planning/GS-02_REMEDIATION_DESIGN.md`](planning/GS-02_REMEDIATION_DESIGN.md)
   — Search remediation architecture and stable task sequence.

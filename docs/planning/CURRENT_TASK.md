@@ -5,7 +5,7 @@
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
 on 2026-12-21; GS02-IMP-01 through GS02-IMP-08 completed on 2026-12-22;
-GS02-IMP-09 through GS02-IMP-12 completed on 2026-12-23. Google
+GS02-IMP-09 through GS02-IMP-13 completed on 2026-12-23. Google
 Search remains **NO-GO** for independent production acceptance.
 
 No further implementation task is approved. Do not change source/tests/schema,
@@ -178,12 +178,32 @@ and discovery; only contact evidence requires v10. Focused validation passed 76
 tests and the full offline suite passed 1,039 tests. No production migration,
 browser, network, dependency, export, commit, or push operation occurred.
 
-## Proposed next task
+GS02-IMP-13 adds manifest-last contact evidence export selected only by explicit
+successful enrichment-run IDs. Discovery-only unified export remains v1;
+explicit contact combination publishes v2 with selected observation and run
+provenance, rejects unselected/non-success/source-mismatched runs, and never
+uses an unscoped latest contact. The end-to-end independent offline scenario
+passes from exact Search configuration/authorization through classification,
+durable limits, Search publication, contact evidence, and combined export. The
+Search-wide suite passed 101 tests and the full offline suite passed 1,044
+tests. Current operator interfaces and schema wording were updated. No live
+request, browser launch, protected-resource access, migration, dependency
+change, commit, or push occurred.
 
-**GS02-IMP-13 — Add explicit contact/combined export selection, the full
-independent acceptance suite, and current operator documentation**, pending
-explicit operator approval. Later work remains unapproved and must follow the
-dependency order in the GS-02 design.
+## Pending live acceptance plan
+
+No canary is authorized. A separately approved canary must use an operator-
+selected disposable or verified production-compatible registry, verified
+pre-run backup, approved query/configuration/budgets, exact unexpired provider
+authorization, explicit compatible Chrome/ChromeDriver paths, isolated export
+destination, and the guarded `search_release.py` wrapper. Acceptance requires a
+`SUCCESS` registry state, verified `search-discovery-v1` publication, verified
+post-run backup, no lock/lease/integrity failure, and operator review of
+accepted/review/rejected classifier evidence. Any non-success, mismatch,
+verification page, browser failure, or publication/backup failure is a failed
+canary and must not be relabeled success. Contact enrichment, contact export,
+and combined export require separate explicit authorization/selection if they
+are included in that later acceptance scope.
 
 ADR-01 Phase II remains gated until Search passes independent production
 acceptance. Google Maps remains protected and unchanged.

@@ -13,8 +13,9 @@
 
 ## Registry lifecycle
 
-- `company_registry/schema.py::SCHEMA_VERSION` is currently `9`. Writable
-  schema-v8 compatibility remains for Maps; authorized Search requires v9.
+- `company_registry/schema.py::SCHEMA_VERSION` is currently `10`. Writable
+  schema-v8 compatibility remains for Maps; authorized Search discovery
+  requires v9; registry-linked contact evidence requires v10.
 - Creation and migration are explicit operations. Runtime open validates an
   existing database and never silently upgrades it.
 - Foreign keys and bounded SQLite waiting are required. Decision/entity/budget
@@ -26,6 +27,9 @@
   classification evidence linked to a durable query result. Authorization
   documents remain protected external artifacts; only IDs, scope digests, and
   approval/policy references are persisted.
+- Contact enrichment is a separate authorized lifecycle. Schema v10 stores an
+  immutable input cohort and append-only company/discovery/enrichment-linked
+  observations; enrichment outcomes never change discovery run status.
 
 ## Decisions and budgets
 
@@ -72,6 +76,10 @@
   may finish that publication and derive its terminal state; terminal recovery
   is read-only with respect to run status.
 - Unified exports deduplicate by authoritative `company_id`, not display name.
+  Discovery-only selection preserves `unified-leads-v1`. Contact evidence is
+  exported or combined only from explicit successful enrichment-run IDs;
+  combined selection publishes `unified-leads-v2` and never queries an
+  unscoped latest contact.
 
 ## Qualification
 

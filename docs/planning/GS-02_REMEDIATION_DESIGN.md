@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-21
 - **Scope:** Design and documentation only
-- **Implementation status:** GS02-IMP-00 through -11 complete; schema-v10 and
-  GS02-IMP-12-through-13 changes remain unapproved
+- **Implementation status:** GS02-IMP-00 through -13 complete offline;
+  independent live canary remains separately gated and unapproved
 - **Target:** Independent company Google Search production readiness under
   ADR-01 Phase I
 
@@ -723,7 +723,7 @@ authorize the canary.
 
 ## Approval boundary
 
-GS-02 ends with this design. GS02-IMP-00 through -06 are complete; no later
-implementation task, schema migration, browser readiness launch, live canary,
-production operation, or hybrid work is approved. The next operator decision is
-whether to approve GS02-IMP-07.
+GS02-IMP-00 through -13 are complete offline. This design does not authorize a
+schema migration, browser launch, live canary, production operation, or hybrid
+work. The next operator decision is whether to approve the separately scoped
+independent Search canary described in `CURRENT_TASK.md`.

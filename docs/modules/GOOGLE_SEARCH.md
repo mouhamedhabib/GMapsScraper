@@ -42,6 +42,9 @@ explicit browser readiness, and registry-level serialization shared with Maps.
 GS02-IMP-12 adds schema-v10 independently authorized contact-enrichment runs,
 append-only company/discovery/enrichment-linked contact observations, and
 fail-closed optional adapters for direct-site and Google fallback enrichment.
+GS02-IMP-13 adds explicit manifest-last contact export, versioned combined
+export selection, the end-to-end independent offline acceptance scenario, and
+current operator documentation.
 
 ## Confirmed implementation surface
 
@@ -78,6 +81,10 @@ Targeted source inspection confirms:
   explicit-identity adapters used by both enrichment methods.
 - `utils/contact_authorization.py` validates exact operation/provider/run/configuration/
   cohort authorization before a contact-enrichment run is created.
+- `company_registry/contact_exports.py` publishes immutable contact evidence
+  only from explicit successful enrichment-run IDs; `unified_export.py`
+  preserves discovery-only v1 and emits combined v2 only for explicit contact
+  selections.
 - `company_registry/PHASE_3C2.md` records an older offline authoritative Search
   contract and shared cross-source resolution evidence.
 - Focused tests include `tests/test_google_search_discovery.py` and
@@ -178,15 +185,17 @@ provider authorization. A live driver handshake remains unperformed.
 - Contact enrichment remains independently authorized and cannot change its
   source discovery run. On schema v10, direct-site and Google fallback adapters
   can append immutable company-linked evidence; legacy CSV execution remains
-  unchanged when no adapter is supplied. Contact/combined export selection is
-  not implemented until the separately approved IMP-13.
+  unchanged when no adapter is supplied. Contact and combined exports require
+  explicit successful enrichment-run IDs, reject source mismatch, and never
+  select an unscoped latest value. Omission preserves the unified v1 contract.
 - Official-site precision and current live Google behavior remain unmeasured;
   no live corpus was used. Only explicit title/domain brand evidence is accepted,
   with ambiguous plausible sites routed to review.
-- GS02-IMP-00 through GS02-IMP-12 are complete. No later Search remediation,
-  schema migration, live request, production operation, or hybrid work is
-  approved. GS02-IMP-13 is the exact next proposed task and awaits operator
-  approval.
+- GS02-IMP-00 through GS02-IMP-13 are complete offline. The Search-wide suite
+  passes 101 tests and the full offline suite passes 1,044 tests. Independent
+  production acceptance remains NO-GO pending a separately approved successful
+  live canary; no live request, production operation, or hybrid work is
+  approved.
 
 ## Relevant tests and documentation
 
@@ -209,6 +218,8 @@ provider authorization. A live driver handshake remains unperformed.
   equivalence)
 - `tests/test_enrich_search_emails.py`
 - `tests/test_contact_evidence.py`
+- `tests/test_contact_exports.py`
+- `tests/test_search_independent_acceptance.py`
 - [`../audits/GS-01_GOOGLE_SEARCH_AUDIT.md`](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md)
   (current findings, evidence, and recommendation)
 - [`../planning/GS-02_REMEDIATION_DESIGN.md`](../planning/GS-02_REMEDIATION_DESIGN.md)

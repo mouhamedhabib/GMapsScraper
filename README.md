@@ -290,26 +290,57 @@ therefore remain in `leads_master.csv` and do not enter `leads_ready.csv` until
 a future, separate process obtains and validates an email address.
 
 Google Search also exposes opt-in SQLite-authoritative modes while preserving
-the legacy default and `--company-registry-shadow` compatibility:
+the legacy default and `--company-registry-shadow` compatibility. Search is
+currently production NO-GO. If a canary or later production operation is
+separately approved, it must use the guarded release wrapper, an existing
+schema-v9-or-newer registry, an exact unexpired authorization document,
+explicit compatible Chrome/ChromeDriver paths, safe isolated output/backup
+locations, and a new or eligible interrupted Search run ID:
 
 ```bash
-python3 -m utils.google_search_discovery \
-  -q queries.txt -l 5 \
-  --discovery-mode authoritative-canary \
-  --registry-database /tmp/gmaps-registry-v4.db \
-  --registry-run-id offline-search-001 \
-  --authoritative-export-dir /tmp/gmaps-search-authoritative
+python3 search_release.py run \
+  --query-file /path/to/search_company_queries.txt \
+  --max-new 5 \
+  --run-id approved-search-run-id \
+  --provider-authorization /protected/path/authorization.json \
+  --registry-path /path/to/existing-registry.db \
+  --backup-directory /path/to/verified-backups \
+  --export-directory /path/to/isolated-search-exports \
+  --chrome-binary /path/to/google-chrome \
+  --chromedriver /path/to/chromedriver
 ```
 
-The Search CLI currently describes the selected database as an existing
-non-production schema-v4 registry. This older contract has not yet been
-reconciled with the schema-v8 Maps/registry baseline; treat it as unverified
-until the pending GS-01 technical audit.
 Authoritative Search bypasses legacy CSV identity decisions and writes only the
-isolated SQLite-derived export. Maps and Search resolve through the same company
-registry, but separate processes have separate run budgets; reusing a run ID is
-rejected rather than treated as cross-process coordination. See
-`company_registry/PHASE_3C2.md` for the offline contract and recovery behavior.
+isolated `search-discovery-v1/<run-id>/` dataset. Maps and Search resolve
+through the same company registry, but the guarded parents share one
+registry-derived production lock; reusing a terminal run ID is rejected.
+Only an exact eligible `INTERRUPTED` run may use `search_release.py resume`.
+
+Schema-v10 contact evidence is a separate independently authorized operation.
+After a successful enrichment run, export it by explicit ID; no exporter picks
+an unscoped latest contact:
+
+```bash
+python3 -m company_registry.contact_exports \
+  --database /path/to/existing-schema-v10-registry.db \
+  --enrichment-run-id approved-contact-run-id \
+  --output-dir /path/to/isolated-contact-exports
+```
+
+Discovery-only unified exports retain `unified-leads-v1`. Supplying explicit
+successful enrichment runs creates a separate `unified-leads-v2` combined
+dataset with contact provenance:
+
+```bash
+python3 -m company_registry.unified_export \
+  --database /path/to/existing-schema-v10-registry.db \
+  --run-id successful-search-run-id \
+  --enrichment-run-id approved-contact-run-id \
+  --output-dir /path/to/isolated-combined-exports
+```
+
+These commands document interfaces; they do not authorize live discovery,
+enrichment, migration, or production publication.
 
 Ranked-list/article titles such as “163 Top startups in Tunisia for August
 2026” are discovery noise, not company records. The current focused title/path

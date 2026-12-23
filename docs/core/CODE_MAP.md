@@ -17,12 +17,13 @@ numbers.
 | Company Search | `utils/google_search_discovery.py`, `utils/official_site_classifier.py`, `utils/search_browser.py`, `utils/search_run_config.py`, `utils/search_query_outcomes.py`, `utils/provider_authorization.py` | versioned official-site classification, explicit browser preflight/lifecycle, exact query/configuration identity, typed outcomes, `validate_provider_authorization_document()`, `discover_companies()`, `run_search_discovery()`, `main()` |
 | Search registry coordinator/recovery | `company_registry/search_authoritative.py`, `search_run_recovery.py`, `search_run_metadata.py` | `AuthoritativeSearchSession`, exact interrupted-run resume, transactional authorization evidence, durable query/result and budget snapshots, `reconcile_orphaned_search_run()` |
 | Search publication/recovery | `company_registry/search_exports.py`, `search_export_recovery.py` | `publish_search_run()`, `verify_search_run_publication()`, `recover_finalizing_search_run()`, `recover_terminal_search_exports()` |
+| Contact evidence/export | `company_registry/contact_evidence.py`, `contact_exports.py`, `utils/contact_authorization.py` | authorized enrichment lifecycle, append-only observations, explicit manifest-last export |
 | Registry schema/storage | `company_registry/schema.py`, `storage.py` | `SCHEMA_VERSION`, `open_registry()`, `open_registry_readonly()`, explicit `initialize_registry()`/`migrate_registry()` |
 | Registry resolution | `company_registry/models.py`, `normalization.py`, `resolver.py`, `repository.py`, `service.py` | `IdentityObservation`, `Resolution`, `RegistryService` |
 | Lifecycle/leases | `company_registry/run_lifecycle.py`, `run_lease.py` | guarded transitions and writer fencing |
 | Maps qualification | `company_registry/qualification.py` | `QualificationPolicy`, `assess_maps_company()`, `assess_run()` |
 | Required exports | `company_registry/exports.py` | `export_new_companies()`, `export_qualified_leads()`, `verify_run_exports()` |
-| Review/reporting | `company_registry/email_reporting.py`, `query_observability.py`, `unified_export.py` | read-only report/export builders and CLIs |
+| Review/reporting | `company_registry/email_reporting.py`, `query_observability.py`, `unified_export.py` | read-only report/export builders and explicit discovery/contact combined export CLI |
 | Job discovery | `job_search/discovery.py`, `storage.py`, `schema.py` | `discover_jobs()`, `main()` |
 | Daily job workflow | `job_search/daily_workflow.py` | `run_workflow()`, `build_report()`, `main()` |
 | Lead preparation | `utils/build_leads.py`, `company_enrichment.py`, `finalize_enrichment.py` | CLI entry points; CSV boundary |
@@ -44,7 +45,9 @@ numbers.
   `test_search_exports.py`, `test_search_release.py`,
   `test_google_search_discovery.py`, and
   `test_search_authoritative_integration.py`;
-  the GS-02 design specifies the remaining enrichment and acceptance layers.
+  `test_contact_evidence.py`, `test_contact_exports.py`, and
+  `test_search_independent_acceptance.py` cover the enrichment/export and
+  independent offline acceptance layers.
 - Shared release locking: `tests/test_production_lock.py` plus
   `tests/test_local_release.py` and `tests/test_search_release.py`.
 - Registry: files beginning `tests/test_company_registry_` plus source-specific

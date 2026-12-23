@@ -1300,7 +1300,8 @@ def parse_arguments():
     )
     parser.add_argument(
         "--registry-database", type=Path,
-        help="Explicit disposable schema-v4 SQLite registry for authoritative modes",
+        help=("Explicit existing schema-v9-or-newer SQLite registry for "
+              "authorized company Search"),
     )
     parser.add_argument(
         "--registry-run-id",

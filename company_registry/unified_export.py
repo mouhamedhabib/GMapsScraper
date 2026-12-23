@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Callable, Iterable
 
+from company_registry.contact_exports import contact_export_projection
 from company_registry.normalization import canonical_json, clean_text
 from company_registry.qualification import (
     DEFAULT_QUALIFICATION_POLICY,
@@ -53,6 +54,19 @@ UNIFIED_EXPORT_FIELDS = (
     "email_reason_code",
     "google_maps_link",
     "source_query",
+)
+COMBINED_EXPORT_FORMAT = "company-registry-unified-leads-v2"
+COMBINED_EXPORT_SCHEMA_VERSION = 2
+COMBINED_EXPORT_DIRECTORY = "unified-leads-v2"
+COMBINED_EXPORT_FIELDS = UNIFIED_EXPORT_FIELDS + (
+    "contact_observation_id",
+    "contact_enrichment_run_id",
+    "contact_source_discovery_run_id",
+    "contact_method",
+    "contact_source_url",
+    "contact_source_domain",
+    "contact_reason_codes_json",
+    "contact_observed_at",
 )
 FailureInjector = Callable[[str], None]
 
@@ -175,7 +189,8 @@ def _projection(
     database: Path,
     run_ids: Iterable[str],
     policy_version: str,
-) -> tuple[list[dict], list[dict]]:
+    enrichment_run_ids: Iterable[str] | None = None,
+) -> tuple[list[dict], list[dict], list[dict]]:
     connection = open_registry_readonly(database)
     try:
         runs = _canonical_runs(connection, run_ids)
@@ -297,13 +312,79 @@ def _projection(
             "source_query": _first(raw, "source_query", "query"),
         })
     rows.sort(key=lambda row: row["company_id"])
-    return rows, runs
+
+    enrichment_runs: list[dict] = []
+    if enrichment_run_ids is not None:
+        contacts, enrichment_runs = contact_export_projection(
+            database, enrichment_run_ids,
+        )
+        selected_source_runs = {run["run_id"] for run in runs}
+        mismatched = {
+            run["source_discovery_run_id"]
+            for run in enrichment_runs
+            if run["source_discovery_run_id"] not in selected_source_runs
+        }
+        if mismatched:
+            raise ValueError(
+                "Enrichment source runs must be explicit unified source runs: "
+                + ", ".join(sorted(mismatched))
+            )
+        enrichment_rank = {
+            run["enrichment_run_id"]: index
+            for index, run in enumerate(enrichment_runs)
+        }
+        candidates: dict[str, list[dict]] = {}
+        for contact in contacts:
+            if contact["classification"] in {"ACCEPT", "REVIEW"}:
+                candidates.setdefault(contact["company_id"], []).append(contact)
+        for row in rows:
+            available = candidates.get(row["company_id"], [])
+            available.sort(key=lambda contact: (
+                1 if contact["classification"] == "ACCEPT" else 0,
+                contact["observed_at"],
+                enrichment_rank[contact["enrichment_run_id"]],
+                contact["observation_id"],
+            ))
+            selected_contact = available[-1] if available else None
+            row.update({
+                "contact_observation_id": (
+                    selected_contact["observation_id"] if selected_contact else ""
+                ),
+                "contact_enrichment_run_id": (
+                    selected_contact["enrichment_run_id"] if selected_contact else ""
+                ),
+                "contact_source_discovery_run_id": (
+                    selected_contact["source_discovery_run_id"]
+                    if selected_contact else ""
+                ),
+                "contact_method": selected_contact["method"] if selected_contact else "",
+                "contact_source_url": (
+                    selected_contact["source_url"] if selected_contact else ""
+                ),
+                "contact_source_domain": (
+                    selected_contact["source_domain"] if selected_contact else ""
+                ),
+                "contact_reason_codes_json": (
+                    selected_contact["reason_codes_json"] if selected_contact else ""
+                ),
+                "contact_observed_at": (
+                    selected_contact["observed_at"] if selected_contact else ""
+                ),
+            })
+            if selected_contact:
+                row.update({
+                    "email": selected_contact["contact_value"],
+                    "email_classification": selected_contact["classification"],
+                    "email_status": "CONTACT_EVIDENCE",
+                    "email_reason_code": "SELECTED_EXPLICIT_ENRICHMENT_RUN",
+                })
+    return rows, runs, enrichment_runs
 
 
-def _csv_bytes(rows: list[dict]) -> bytes:
+def _csv_bytes(rows: list[dict], fields: tuple[str, ...]) -> bytes:
     text = StringIO(newline="")
     writer = DictWriter(
-        text, fieldnames=list(UNIFIED_EXPORT_FIELDS), extrasaction="ignore",
+        text, fieldnames=list(fields), extrasaction="ignore",
         lineterminator="\r\n",
     )
     writer.writeheader()
@@ -341,12 +422,17 @@ def _write_temporary(directory: Path, payload: bytes, prefix: str) -> Path:
         return Path(handle.name)
 
 
-def _dataset_token(run_ids: list[str], policy_version: str) -> str:
-    if len(run_ids) == 1:
+def _dataset_token(
+    run_ids: list[str],
+    policy_version: str,
+    enrichment_run_ids: list[str] | None = None,
+) -> str:
+    if len(run_ids) == 1 and not enrichment_run_ids:
         return _safe_token(run_ids[0])
     digest = sha256(canonical_json({
         "run_ids": run_ids,
         "policy_version": policy_version,
+        "enrichment_run_ids": enrichment_run_ids or [],
     }).encode("utf-8")).hexdigest()[:16]
     return f"combined-{digest}"
 
@@ -355,10 +441,17 @@ def verify_unified_export(manifest_path: str | Path) -> dict:
     """Verify one unified CSV against its manifest and schema contract."""
     manifest_path = Path(manifest_path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("format") != UNIFIED_EXPORT_FORMAT:
-        raise ValueError("Unified export manifest has an unsupported format")
-    if manifest.get("export_schema_version") != UNIFIED_EXPORT_SCHEMA_VERSION:
+    export_schema_version = manifest.get("export_schema_version")
+    if export_schema_version == UNIFIED_EXPORT_SCHEMA_VERSION:
+        expected_format = UNIFIED_EXPORT_FORMAT
+        expected_fields = UNIFIED_EXPORT_FIELDS
+    elif export_schema_version == COMBINED_EXPORT_SCHEMA_VERSION:
+        expected_format = COMBINED_EXPORT_FORMAT
+        expected_fields = COMBINED_EXPORT_FIELDS
+    else:
         raise ValueError("Unified export manifest has an unsupported schema")
+    if manifest.get("format") != expected_format:
+        raise ValueError("Unified export manifest has an unsupported format")
     if manifest.get("registry_schema_version") != SCHEMA_VERSION:
         raise ValueError("Unified export registry schema version does not match")
     if manifest.get("csv_file") != "unified_leads.csv":
@@ -371,7 +464,7 @@ def verify_unified_export(manifest_path: str | Path) -> dict:
         raise ValueError("Unified export CSV hash does not match its manifest")
     with csv_path.open("r", newline="", encoding="utf-8-sig") as handle:
         reader = DictReader(handle)
-        if tuple(reader.fieldnames or ()) != UNIFIED_EXPORT_FIELDS:
+        if tuple(reader.fieldnames or ()) != expected_fields:
             raise ValueError("Unified export CSV schema does not match")
         rows = list(reader)
     company_ids = [row["company_id"] for row in rows]
@@ -384,6 +477,12 @@ def verify_unified_export(manifest_path: str | Path) -> dict:
     source_run_ids = manifest.get("source_run_ids")
     if not isinstance(source_run_ids, list) or not source_run_ids:
         raise ValueError("Unified export manifest lacks source run IDs")
+    enrichment_run_ids = manifest.get("enrichment_run_ids", [])
+    if export_schema_version == COMBINED_EXPORT_SCHEMA_VERSION:
+        if not isinstance(enrichment_run_ids, list) or not enrichment_run_ids:
+            raise ValueError("Combined export manifest lacks enrichment run IDs")
+    elif enrichment_run_ids:
+        raise ValueError("Unified v1 export cannot select enrichment runs")
     for row in rows:
         try:
             row_runs = json.loads(row["source_run_ids"])
@@ -408,6 +507,12 @@ def verify_unified_export(manifest_path: str | Path) -> dict:
             "ACCEPT", "REVIEW", "REJECT", "UNAVAILABLE",
         }:
             raise ValueError("Unified export has invalid email classification")
+        if export_schema_version == COMBINED_EXPORT_SCHEMA_VERSION:
+            selected_contact_run = row["contact_enrichment_run_id"]
+            if selected_contact_run and selected_contact_run not in enrichment_run_ids:
+                raise ValueError("Combined export row has unselected contact provenance")
+            if bool(row["contact_observation_id"]) != bool(selected_contact_run):
+                raise ValueError("Combined export row contact provenance is incomplete")
     counts = {
         "employment_eligible_count": sum(
             row["employment_eligible"] == "TRUE" for row in rows
@@ -448,6 +553,7 @@ def export_unified_leads(
     output_directory: str | Path,
     *,
     policy_version: str = DEFAULT_QUALIFICATION_POLICY.version,
+    enrichment_run_ids: Iterable[str] | None = None,
     failure_injector: FailureInjector | None = None,
 ) -> dict:
     """Publish one immutable, manifest-last unified lead dataset."""
@@ -455,11 +561,25 @@ def export_unified_leads(
     output_root = Path(output_directory)
     if output_root.exists() and not output_root.is_dir():
         raise ValueError("Unified export destination must be a directory")
-    rows, runs = _projection(database, run_ids, policy_version)
+    rows, runs, enrichment_runs = _projection(
+        database, run_ids, policy_version, enrichment_run_ids,
+    )
     canonical_run_ids = [run["run_id"] for run in runs]
+    canonical_enrichment_run_ids = [
+        run["enrichment_run_id"] for run in enrichment_runs
+    ]
+    combined = bool(canonical_enrichment_run_ids)
+    export_format = COMBINED_EXPORT_FORMAT if combined else UNIFIED_EXPORT_FORMAT
+    export_schema_version = (
+        COMBINED_EXPORT_SCHEMA_VERSION if combined else UNIFIED_EXPORT_SCHEMA_VERSION
+    )
+    export_directory = COMBINED_EXPORT_DIRECTORY if combined else UNIFIED_EXPORT_DIRECTORY
+    export_fields = COMBINED_EXPORT_FIELDS if combined else UNIFIED_EXPORT_FIELDS
     destination = (
-        output_root / UNIFIED_EXPORT_DIRECTORY
-        / _dataset_token(canonical_run_ids, policy_version)
+        output_root / export_directory
+        / _dataset_token(
+            canonical_run_ids, policy_version, canonical_enrichment_run_ids,
+        )
     )
     csv_path = destination / "unified_leads.csv"
     manifest_path = destination / "unified_leads.manifest.json"
@@ -468,7 +588,7 @@ def export_unified_leads(
         raise ValueError("Unified export path collides with the source database")
     destination.mkdir(parents=True, exist_ok=True)
 
-    csv_payload = _csv_bytes(rows)
+    csv_payload = _csv_bytes(rows, export_fields)
     csv_hash = sha256(csv_payload).hexdigest()
     counts = {
         "employment_eligible_count": sum(
@@ -492,13 +612,20 @@ def export_unified_leads(
         ),
     }
     manifest = {
-        "format": UNIFIED_EXPORT_FORMAT,
-        "export_schema_version": UNIFIED_EXPORT_SCHEMA_VERSION,
+        "format": export_format,
+        "export_schema_version": export_schema_version,
         "registry_schema_version": SCHEMA_VERSION,
         "source_run_ids": canonical_run_ids,
         "source_run_statuses": {
             run["run_id"]: run["status"] for run in runs
         },
+        "enrichment_run_ids": canonical_enrichment_run_ids,
+        "enrichment_run_statuses": {
+            run["enrichment_run_id"]: run["status"] for run in enrichment_runs
+        },
+        "contact_selection_policy": (
+            "ACCEPT_THEN_REVIEW_LATEST_WITHIN_EXPLICIT_RUNS" if combined else None
+        ),
         "qualification_policy_version": policy_version,
         "csv_file": csv_path.name,
         "csv_sha256": csv_hash,
@@ -518,6 +645,7 @@ def export_unified_leads(
                 **verified,
                 "destination": destination,
                 "source_run_ids": canonical_run_ids,
+                "enrichment_run_ids": canonical_enrichment_run_ids,
                 "reused": True,
             }
         raise FileExistsError(
@@ -557,6 +685,7 @@ def export_unified_leads(
         **verified,
         "destination": destination,
         "source_run_ids": canonical_run_ids,
+        "enrichment_run_ids": canonical_enrichment_run_ids,
         "reused": False,
     }
 
@@ -565,7 +694,7 @@ def build_parser() -> ArgumentParser:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument(
         "--database", type=Path, required=True,
-        help="Existing schema-v6 company registry opened read-only",
+        help="Existing compatible company registry opened read-only",
     )
     parser.add_argument(
         "--run-id", action="append", required=True, dest="run_ids",
@@ -579,6 +708,11 @@ def build_parser() -> ArgumentParser:
         "--policy-version", default=DEFAULT_QUALIFICATION_POLICY.version,
         help="Existing qualification policy version to project",
     )
+    parser.add_argument(
+        "--enrichment-run-id", action="append", dest="enrichment_run_ids",
+        help=("Explicit SUCCESS schema-v10 enrichment run to combine; repeat "
+              "as needed. Omit to preserve the unified-leads-v1 contract"),
+    )
     return parser
 
 
@@ -589,6 +723,7 @@ def main(argv: list[str] | None = None) -> int:
         arguments.run_ids,
         arguments.output_dir,
         policy_version=arguments.policy_version,
+        enrichment_run_ids=arguments.enrichment_run_ids,
     )
     print(canonical_json({
         "csv": str(result["csv"]),
@@ -596,6 +731,7 @@ def main(argv: list[str] | None = None) -> int:
         "rows": result["rows"],
         "sha256": result["sha256"],
         "source_run_ids": result["source_run_ids"],
+        "enrichment_run_ids": result["enrichment_run_ids"],
         "reused": result["reused"],
     }))
     return 0
