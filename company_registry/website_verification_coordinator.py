@@ -88,10 +88,47 @@ def _set_result_outcome(session, candidate, outcome: str, reasons=()) -> None:
 def website_verification_operator_identities_digest(
     values: Mapping[str, str] | None,
 ) -> str:
-    return payload_hash({
-        str(result_key): " ".join(str(value).split())
-        for result_key, value in sorted((values or {}).items())
-    })
+    return payload_hash(normalize_website_verification_operator_identities(values))
+
+
+def normalize_website_verification_operator_identities(
+    values: Mapping[str, str] | None,
+    *,
+    eligible_result_keys: tuple[str, ...] | None = None,
+) -> dict[str, str]:
+    """Validate and normalize exact result-key to operator-name assertions."""
+    if values is None:
+        normalized: dict[str, str] = {}
+    elif not isinstance(values, Mapping):
+        raise ValueError("operator identities must be a JSON object mapping result keys to names")
+    else:
+        normalized = {}
+        for result_key, value in values.items():
+            if not isinstance(result_key, str) or not result_key.strip():
+                raise ValueError("operator identity result keys must be non-empty strings")
+            if not isinstance(value, str):
+                raise ValueError("operator identity names must be strings")
+            name = " ".join(value.split())
+            if not name or len(name) > 300:
+                raise ValueError(
+                    "operator identity names must contain 1 to 300 normalized characters"
+                )
+            # Reuse the V3 source/authority and bounded-value contract.
+            CandidateIdentity(
+                value=name,
+                source=CandidateIdentitySource.OPERATOR_PROVIDED,
+                provenance=f"operator-provided/{result_key}",
+                authority=CandidateIdentityAuthority.AUTHORITATIVE,
+            )
+            normalized[result_key] = name
+        normalized = dict(sorted(normalized.items()))
+    if eligible_result_keys is not None:
+        unknown = set(normalized).difference(eligible_result_keys)
+        if unknown:
+            raise ValueError(
+                "operator identities contain result keys outside the eligible cohort"
+            )
+    return normalized
 
 
 def _eligible_candidates(
@@ -114,7 +151,9 @@ def _eligible_candidates(
             (run_id,),
         ).fetchall()
         result = []
-        remaining_operator_identities = dict(operator_identities or {})
+        remaining_operator_identities = normalize_website_verification_operator_identities(
+            operator_identities,
+        )
         for row in rows:
             evidence = json.loads(row["evidence_json"])
             title = str(evidence.get("title") or "")

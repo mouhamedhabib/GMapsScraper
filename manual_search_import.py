@@ -17,9 +17,10 @@ from company_registry.search_authoritative import AuthoritativeSearchSession
 from company_registry.search_run_metadata import MANUAL_SEARCH_IMPORT_PROVIDER
 from company_registry.storage import open_registry_readonly
 from company_registry.website_verification_coordinator import (
-    website_verification_operator_identities_digest,
     fetch_website_bounded,
+    normalize_website_verification_operator_identities,
     verify_search_candidates,
+    website_verification_operator_identities_digest,
 )
 from company_registry.website_verification_evidence import (
     website_verification_input_cohort_digest,
@@ -168,6 +169,7 @@ def inspect_manual_search_import(
     maximum_candidates: int = 20,
     target_country: str = "Tunisia",
     target_city: str = "",
+    operator_identities: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Return extraction diagnostics and exact website-authorization scope."""
     if not str(run_id).strip() or not str(verification_run_id).strip():
@@ -182,12 +184,20 @@ def inspect_manual_search_import(
         raise ManualSearchImportError(
             "eligible website-verification cohort exceeds maximum candidates"
         )
+    normalized_operator_identities = (
+        normalize_website_verification_operator_identities(
+            operator_identities,
+            eligible_result_keys=tuple(result_key for _, result_key in cohort),
+        )
+    )
     verification_configuration = {
         "target_country": str(target_country).strip(),
         "target_city": str(target_city).strip(),
         "maximum_candidates": maximum_candidates,
         "identity_policy": IDENTITY_HANDOFF_POLICY_VERSION,
-        "operator_identities_sha256": website_verification_operator_identities_digest(None),
+        "operator_identities_sha256": website_verification_operator_identities_digest(
+            normalized_operator_identities
+        ),
     }
     decisions: dict[str, int] = {}
     for classification in extraction["classifications"]:
@@ -287,6 +297,7 @@ def _manual_configuration(
     target_city: str,
     local_evidence: Mapping[str, Mapping[str, object]],
     allow_external_requests: bool,
+    operator_identities_sha256: str,
 ) -> dict[str, object]:
     decisions: dict[str, int] = {}
     resolution_errors: dict[str, int] = {}
@@ -314,6 +325,7 @@ def _manual_configuration(
         "website_verification_policy": WEBSITE_VERIFICATION_POLICY_REQUIRED,
         "website_verification_target_country": target_country,
         "website_verification_target_city": target_city,
+        "operator_identities_sha256": operator_identities_sha256,
         "external_website_requests_enabled": allow_external_requests,
         "local_website_html": {
             domain: {
@@ -361,12 +373,16 @@ def run_manual_search_import(
     target_country: str = "Tunisia",
     target_city: str = "",
     allow_external_website_requests: bool = False,
+    operator_identities: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Import one saved result page and publish only verified registry evidence."""
     if not str(run_id).strip() or not str(verification_run_id).strip():
         raise ManualSearchImportError("run IDs must be non-empty")
     if isinstance(maximum_new_companies, bool) or maximum_new_companies < 1:
         raise ManualSearchImportError("maximum new companies must be >= 1")
+    normalized_operator_identities = (
+        normalize_website_verification_operator_identities(operator_identities)
+    )
     inspection = inspect_manual_search_import(
         html_path,
         query=query,
@@ -376,6 +392,7 @@ def run_manual_search_import(
         maximum_candidates=maximum_candidates,
         target_country=target_country,
         target_city=target_city,
+        operator_identities=normalized_operator_identities,
     )
     extraction = extract_manual_search_results(
         html_path, query=query, maximum_results=maximum_results,
@@ -393,6 +410,9 @@ def run_manual_search_import(
         target_city=str(target_city).strip(),
         local_evidence=local_evidence,
         allow_external_requests=allow_external_website_requests,
+        operator_identities_sha256=website_verification_operator_identities_digest(
+            normalized_operator_identities
+        ),
     )
     database = _require_schema_v11(registry_path)
     session = AuthoritativeSearchSession(
@@ -429,6 +449,7 @@ def run_manual_search_import(
             fetcher=fetcher,
             target_country=str(target_country).strip(),
             target_city=str(target_city).strip(),
+            operator_identities=normalized_operator_identities,
         )
         outcome = session.derive_run_outcome()
         publication = session.finalize_outcome(outcome)
@@ -471,6 +492,43 @@ def _website_mapping(values: list[str]) -> dict[str, Path]:
     return result
 
 
+def _operator_identity_mapping(path: Path | None) -> dict[str, str]:
+    if path is None:
+        return {}
+    source = path.expanduser().resolve()
+    try:
+        if not source.is_file():
+            raise ManualSearchImportError(
+                f"operator identity JSON is not a regular file: {source}"
+            )
+        raw = source.read_text(encoding="utf-8-sig")
+    except OSError as error:
+        raise ManualSearchImportError(
+            f"operator identity JSON is unreadable: {source}"
+        ) from error
+
+    def reject_duplicate_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ManualSearchImportError(
+                    f"operator identity JSON contains conflicting entries for {key!r}"
+                )
+            result[key] = value
+        return result
+
+    try:
+        values = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+    except ManualSearchImportError:
+        raise
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ManualSearchImportError("operator identity JSON is invalid") from error
+    try:
+        return normalize_website_verification_operator_identities(values)
+    except ValueError as error:
+        raise ManualSearchImportError(str(error)) from error
+
+
 def _parser() -> ArgumentParser:
     parser = ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -484,6 +542,7 @@ def _parser() -> ArgumentParser:
         child.add_argument("--maximum-candidates", type=int, default=20)
         child.add_argument("--target-country", default="Tunisia")
         child.add_argument("--target-city", default="")
+        child.add_argument("--operator-identities-json", type=Path)
     run = subparsers.choices["run"]
     run.add_argument("--registry-path", required=True, type=Path)
     run.add_argument("--export-directory", required=True, type=Path)
@@ -517,6 +576,9 @@ def main(argv: list[str] | None = None) -> int:
         "target_city": args.target_city,
     }
     try:
+        common["operator_identities"] = _operator_identity_mapping(
+            args.operator_identities_json
+        )
         if args.command == "inspect":
             result = inspect_manual_search_import(**common)
         else:

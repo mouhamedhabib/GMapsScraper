@@ -36,13 +36,16 @@ linked document.
 
 ## Planning and workflow
 
-- [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — no active task;
-  IMP-13 is complete offline and a live canary awaits separate approval.
+- [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — MI-01 through MI-06
+  manual-import infrastructure is complete; production remains NO-GO pending
+  separate operational validation and approval.
 - [`planning/ROADMAP.md`](planning/ROADMAP.md) — ordered project direction.
 - [`planning/GS-02_REMEDIATION_DESIGN.md`](planning/GS-02_REMEDIATION_DESIGN.md)
   — Search remediation architecture and stable task sequence.
 - [`planning/MI-03_IDENTITY_HANDOFF_DESIGN.md`](planning/MI-03_IDENTITY_HANDOFF_DESIGN.md)
   — provenance-aware Website Verification identity policy and decision matrix.
+- [`planning/MI-06_FINAL_CLOSURE.md`](planning/MI-06_FINAL_CLOSURE.md) — final
+  manual-import implementation and repeat-run validation evidence.
 - [`planning/BACKLOG.md`](planning/BACKLOG.md) — unapproved candidate work.
 - [`planning/DECISIONS.md`](planning/DECISIONS.md) — concise durable decisions.
 - [`workflows/AGENT_WORKFLOW.md`](workflows/AGENT_WORKFLOW.md) — task protocol.
@@ -50,6 +53,8 @@ linked document.
   evidence rules.
 - [`workflows/RELEASE.md`](workflows/RELEASE.md) — release gates and protected
   resources; not a release authorization.
+- [`workflows/MANUAL_SEARCH_IMPORT.md`](workflows/MANUAL_SEARCH_IMPORT.md) — exact
+  offline saved-HTML import procedure, authorization, limits, and pilot gates.
 
 ## Historical evidence and audits
 

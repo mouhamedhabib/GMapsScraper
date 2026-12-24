@@ -316,6 +316,11 @@ through the same company registry, but the guarded parents share one
 registry-derived production lock; reusing a terminal run ID is rejected.
 Only an exact eligible `INTERRUPTED` run may use `search_release.py resume`.
 
+For the separate offline saved-HTML manual-import path, follow the canonical
+[`docs/workflows/MANUAL_SEARCH_IMPORT.md`](docs/workflows/MANUAL_SEARCH_IMPORT.md)
+inspect-authorize-run procedure. Its infrastructure milestone is complete, but
+the procedure does not grant external-network or production approval.
+
 Schema-v10 contact evidence is a separate independently authorized operation.
 After a successful enrichment run, export it by explicit ID; no exporter picks
 an unscoped latest contact:

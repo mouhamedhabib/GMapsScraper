@@ -2,6 +2,57 @@
 
 ## Status
 
+MI-06 Final Closure completed on 2026-12-24. The repository verifier rebuilt
+and verified both isolated manual-import datasets from the shared schema-v11
+registry; all six artifact hashes matched. The repeat run and Website
+Verification both finished `SUCCESS`, resolved the accepted candidate as
+`KNOWN/MATCH_ONLY` to the original company ID
+`28057311-4c8b-5402-958f-9e8854432f25`, created zero companies, and consumed
+zero NEW capacity. Final repeat outcomes were KNOWN 1, NEW 0, REJECTED 2, and
+REVIEW 6; accepted CSV rows were 0 and review CSV rows were 6. SQLite integrity
+was `ok`, foreign-key violations were zero, and the registry contained one
+company. The previously completed full regression remains 1,093 passing tests
+and was not unnecessarily repeated.
+
+The MI-01 through MI-06 manual-import infrastructure milestone is
+**COMPLETE**. See the canonical [closure evidence](MI-06_FINAL_CLOSURE.md) and
+[operator workflow](../workflows/MANUAL_SEARCH_IMPORT.md). No external request,
+production access, schema migration, protected-registry change, commit, or push
+occurred during closure. Production remains **NO-GO** pending separate
+operational validation and approval; no follow-on operation is authorized.
+
+MI-05B Operator Identity CLI Integration completed offline on 2026-12-24 with
+**FOCUSED OFFLINE PASS**. The manual saved-HTML import `inspect` and `run`
+commands now accept `--operator-identities-json`, a flat JSON object mapping
+exact eligible result keys to operator-confirmed company names. The importer
+reuses the V3 coordinator's typed `OPERATOR_PROVIDED`/`AUTHORITATIVE` contract,
+normalizes the mapping once, and binds its exact digest into inspection,
+manual-run configuration, website-verification configuration, authorization,
+and execution. Empty or omitted mappings preserve prior behavior. Unknown
+result keys, invalid names, duplicate/conflicting JSON entries, and changed
+mappings after authorization fail closed. The guarded automated Search CLI was
+not modified.
+
+The focused command passed 101 tests in 11.445 seconds:
+
+```bash
+.venv/bin/python -m unittest tests.test_manual_search_import \
+  tests.test_google_search_discovery tests.test_official_site_classifier \
+  tests.test_website_verification_coordinator \
+  tests.test_search_authoritative_integration tests.test_search_exports \
+tests.test_company_registry_schema
+```
+
+Coverage includes valid and empty mappings, unknown keys, invalid names,
+conflicting identities and JSON entries, post-authorization tampering,
+inspect/run digest consistency, V3 acceptance, and manifest-last CSV
+publication. `git diff --check` also passed. No genuine operator identity was
+invented. No real canary, live
+request, browser, schema migration, protected registry or production change,
+historical artifact modification, commit, or push occurred. The next isolated
+real-HTML canary still requires operator-confirmed identity values and a genuine
+exact website-verification authorization; production Search remains **NO-GO**.
+
 MI-03 Provenance-Aware Identity Handoff Remediation completed offline on
 2026-12-24 with **FULL OFFLINE PASS**. The confirmed MI-02 defect was present:
 the shared Website Verification coordinator reconstructed the raw Google Search

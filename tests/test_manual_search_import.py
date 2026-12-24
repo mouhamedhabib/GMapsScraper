@@ -13,6 +13,9 @@ from unittest.mock import Mock, patch
 
 from company_registry.search_exports import verify_search_run_publication
 from company_registry.storage import initialize_registry, open_registry
+from company_registry.website_verification_coordinator import (
+    website_verification_operator_identities_digest,
+)
 from manual_search_import import (
     ManualSearchImportError,
     inspect_manual_search_import,
@@ -84,7 +87,7 @@ class ManualSearchImportTests(TestCase):
         path.write_text(json.dumps(document), encoding="utf-8")
         return path
 
-    def execute(self, run_id: str):
+    def execute(self, run_id: str, operator_identities=None):
         verification_run_id = f"wv-{run_id}"
         inspection = inspect_manual_search_import(
             self.search_html,
@@ -92,6 +95,7 @@ class ManualSearchImportTests(TestCase):
             run_id=run_id,
             verification_run_id=verification_run_id,
             maximum_candidates=5,
+            operator_identities=operator_identities,
         )
         authorization = self.authorization(inspection, run_id)
         result = run_manual_search_import(
@@ -104,6 +108,7 @@ class ManualSearchImportTests(TestCase):
             website_verification_authorization=authorization,
             website_html={"https://acme.test/": self.website_html},
             maximum_candidates=5,
+            operator_identities=operator_identities,
         )
         return inspection, result
 
@@ -161,6 +166,141 @@ class ManualSearchImportTests(TestCase):
             self.assertEqual(raw["company_name"], "Acme")
         finally:
             connection.close()
+
+    def test_valid_operator_mapping_is_bound_consistently_and_publishes_csv(self):
+        baseline = inspect_manual_search_import(
+            self.search_html, query="software companies in Tunis",
+            run_id="operator-valid", verification_run_id="wv-operator-valid",
+            maximum_candidates=5,
+        )
+        identities = {baseline["candidates"][0]["result_key"]: "  Acme  "}
+        inspection = inspect_manual_search_import(
+            self.search_html, query="software companies in Tunis",
+            run_id="operator-valid", verification_run_id="wv-operator-valid",
+            maximum_candidates=5, operator_identities=identities,
+        )
+        authorization = self.authorization(inspection, "operator-valid")
+        result = run_manual_search_import(
+            self.search_html, query="software companies in Tunis",
+            run_id="operator-valid", verification_run_id="wv-operator-valid",
+            registry_path=self.database, export_directory=self.root / "operator-exports",
+            website_verification_authorization=authorization,
+            website_html={"https://acme.test/": self.website_html},
+            maximum_candidates=5, operator_identities=identities,
+        )
+
+        digest = website_verification_operator_identities_digest({
+            baseline["candidates"][0]["result_key"]: "Acme",
+        })
+        self.assertEqual(
+            inspection["verification_configuration"]["operator_identities_sha256"],
+            digest,
+        )
+        self.assertEqual(result["authorization_scope"], inspection)
+        self.assertEqual(result["website_verification"]["accepted"], 1)
+        self.assertTrue(result["publication"]["csv"].is_file())
+        self.assertIn("Acme", result["publication"]["csv"].read_text(encoding="utf-8"))
+        connection = open_registry(self.database)
+        try:
+            discovery_configuration = json.loads(connection.execute(
+                "SELECT configuration_json FROM discovery_run_metadata WHERE run_id=?",
+                ("operator-valid",),
+            ).fetchone()[0])
+            verification_configuration = json.loads(connection.execute(
+                "SELECT configuration_json FROM website_verification_runs "
+                "WHERE verification_run_id=?", ("wv-operator-valid",),
+            ).fetchone()[0])
+        finally:
+            connection.close()
+        self.assertEqual(discovery_configuration["operator_identities_sha256"], digest)
+        self.assertEqual(verification_configuration["operator_identities_sha256"], digest)
+
+    def test_empty_operator_mapping_preserves_existing_configuration(self):
+        without_mapping = inspect_manual_search_import(
+            self.search_html, query="x", run_id="empty", verification_run_id="wv-empty",
+        )
+        with_empty_mapping = inspect_manual_search_import(
+            self.search_html, query="x", run_id="empty", verification_run_id="wv-empty",
+            operator_identities={},
+        )
+        self.assertEqual(with_empty_mapping, without_mapping)
+
+    def test_operator_mapping_rejects_unknown_keys_invalid_names_and_conflicting_json(self):
+        with self.assertRaisesRegex(ValueError, "outside the eligible cohort"):
+            inspect_manual_search_import(
+                self.search_html, query="x", run_id="unknown",
+                verification_run_id="wv-unknown",
+                operator_identities={"f" * 64: "Acme"},
+            )
+        with self.assertRaisesRegex(ValueError, "1 to 300"):
+            inspect_manual_search_import(
+                self.search_html, query="x", run_id="invalid",
+                verification_run_id="wv-invalid", operator_identities={"key": "  "},
+            )
+
+        conflicting = self.root / "conflicting-identities.json"
+        conflicting.write_text('{"key":"Acme","key":"Different"}', encoding="utf-8")
+        errors = StringIO()
+        with redirect_stderr(errors):
+            code = main([
+                "inspect", "--html", str(self.search_html), "--query", "x",
+                "--run-id", "conflict", "--verification-run-id", "wv-conflict",
+                "--operator-identities-json", str(conflicting),
+            ])
+        self.assertEqual(code, 1)
+        self.assertIn("conflicting entries", json.loads(errors.getvalue())["error"])
+
+    def test_conflicting_operator_identity_is_rejected_by_v3_policy(self):
+        baseline = inspect_manual_search_import(
+            self.search_html, query="x", run_id="identity-conflict",
+            verification_run_id="wv-identity-conflict", maximum_candidates=5,
+        )
+        identities = {baseline["candidates"][0]["result_key"]: "Different Holdings"}
+        inspection = inspect_manual_search_import(
+            self.search_html, query="x", run_id="identity-conflict",
+            verification_run_id="wv-identity-conflict", maximum_candidates=5,
+            operator_identities=identities,
+        )
+        result = run_manual_search_import(
+            self.search_html, query="x", run_id="identity-conflict",
+            verification_run_id="wv-identity-conflict", registry_path=self.database,
+            export_directory=self.root / "conflict-exports",
+            website_verification_authorization=self.authorization(
+                inspection, "identity-conflict"
+            ),
+            website_html={"https://acme.test": self.website_html},
+            maximum_candidates=5, operator_identities=identities,
+        )
+        self.assertEqual(result["website_verification"]["rejected"], 1)
+        self.assertEqual(result["publication"]["rows"], 0)
+
+    def test_operator_mapping_tampering_after_authorization_fails_before_fetch(self):
+        baseline = inspect_manual_search_import(
+            self.search_html, query="x", run_id="mapping-tamper",
+            verification_run_id="wv-mapping-tamper", maximum_candidates=5,
+        )
+        key = baseline["candidates"][0]["result_key"]
+        authorized = inspect_manual_search_import(
+            self.search_html, query="x", run_id="mapping-tamper",
+            verification_run_id="wv-mapping-tamper", maximum_candidates=5,
+            operator_identities={key: "Acme"},
+        )
+        fetcher = Mock(return_value={"html": WEBSITE_HTML, "http_status": 200})
+        with patch("manual_search_import._local_website_fetcher", return_value=(fetcher, {})):
+            with self.assertRaisesRegex(
+                RuntimeError, "scope mismatch: configuration_sha256"
+            ):
+                run_manual_search_import(
+                    self.search_html, query="x", run_id="mapping-tamper",
+                    verification_run_id="wv-mapping-tamper", registry_path=self.database,
+                    export_directory=self.root / "tamper-exports",
+                    website_verification_authorization=self.authorization(
+                        authorized, "mapping-tamper"
+                    ),
+                    maximum_candidates=5,
+                    operator_identities={key: "Different Holdings"},
+                )
+        fetcher.assert_not_called()
 
     def test_invalid_inputs_are_rejected_without_registry_creation(self):
         empty = self.root / "empty.html"
@@ -232,7 +372,33 @@ class ManualSearchImportTests(TestCase):
                 "--maximum-candidates", "5",
             ])
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(output.getvalue())["candidate_count"], 1)
+        cli_inspection = json.loads(output.getvalue())
+        self.assertEqual(cli_inspection["candidate_count"], 1)
+
+        identities_path = self.root / "operator-identities.json"
+        identities_path.write_text(json.dumps({
+            cli_inspection["candidates"][0]["result_key"]: "Acme",
+        }), encoding="utf-8")
+        with patch(
+            "manual_search_import.run_manual_search_import",
+            return_value={"status": "SUCCESS"},
+        ) as run_import:
+            output = StringIO()
+            with redirect_stdout(output):
+                code = main([
+                    "run", "--html", str(self.search_html),
+                    "--query", "software companies in Tunis",
+                    "--run-id", "cli-run", "--verification-run-id", "wv-cli-run",
+                    "--registry-path", str(self.database),
+                    "--export-directory", str(self.root / "cli-exports"),
+                    "--operator-identities-json", str(identities_path),
+                ])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.getvalue())["status"], "SUCCESS")
+        self.assertEqual(
+            run_import.call_args.kwargs["operator_identities"],
+            {cli_inspection["candidates"][0]["result_key"]: "Acme"},
+        )
 
         errors = StringIO()
         with redirect_stderr(errors):

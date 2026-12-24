@@ -54,6 +54,22 @@ domain brand corroborate; ambiguity routes to review and established conflicts
 still reject. The unchanged resolver receives the matched first-party identity.
 See the exact [MI-03 decision matrix](../planning/MI-03_IDENTITY_HANDOFF_DESIGN.md).
 
+MI-05B exposes that existing operator-identity contract only through the
+manual saved-HTML import CLI. Both `inspect` and `run` accept an explicit JSON
+mapping file; its normalized digest is identical across inspection, persisted
+manual configuration, exact website-verification authorization, and execution.
+Invalid, conflicting, unknown-key, or changed mappings fail closed. Omission
+and an empty object retain the existing title-evidence behavior. The guarded
+automated Search CLI is unchanged.
+
+MI-06 independently verified the initial and repeat manual-import publications
+against their shared isolated registry. The repeat resolved the same candidate
+as `KNOWN/MATCH_ONLY` to the original company ID, committed no NEW decision,
+consumed no NEW capacity, and preserved a one-company registry. The
+manual-import infrastructure milestone is complete; exact usage and gates are
+in the [manual-import workflow](../workflows/MANUAL_SEARCH_IMPORT.md), with
+final evidence in the [MI-06 closure](../planning/MI-06_FINAL_CLOSURE.md).
+
 ## Confirmed implementation surface
 
 Targeted source inspection confirms:
@@ -211,8 +227,10 @@ provider authorization. A live driver handshake remains unperformed.
   immutable. New runs require V3 evidence/classifier versions, the
   `provenance-aware-identity-v1` configuration, and provider policy v2; exact
   incompatible authorization is rejected before fetching.
-- GS02-IMP-00 through GS02-IMP-13 and MI-03 are complete offline. The latest
-  full offline suite passes 1,088 tests. Independent
+- GS02-IMP-00 through GS02-IMP-13 and MI-01 through MI-06 manual-import work are
+  complete offline. The latest recorded full offline suite passes 1,093 tests,
+  and the MI-06 repeat publication passes independent repository verification.
+  Independent
   production acceptance remains NO-GO pending a separately approved successful
   live canary; no live request, production operation, or hybrid work is
   approved.
