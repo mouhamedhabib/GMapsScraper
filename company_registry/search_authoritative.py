@@ -34,6 +34,7 @@ from company_registry.query_observability import (
 from company_registry.run_lifecycle import transition_run
 from company_registry.search_run_metadata import (
     append_search_authorization_event,
+    record_manual_search_import_start_evidence,
     record_search_start_evidence,
 )
 from company_registry.run_lease import (
@@ -196,6 +197,7 @@ class AuthoritativeSearchSession:
         now_provider: Callable[[], datetime] | None = None,
         run_configuration: dict[str, object] | None = None,
         provider_authorization: ValidatedProviderAuthorization | None = None,
+        manual_search_import: bool = False,
     ) -> None:
         if run_id is not None and resume_run_id is not None:
             raise ValueError("run_id and resume_run_id are mutually exclusive")
@@ -235,6 +237,18 @@ class AuthoritativeSearchSession:
         self.run_configuration_hash = run_configuration_hash
         self.run_configuration = run_configuration
         self.provider_authorization = provider_authorization
+        self.manual_search_import = bool(manual_search_import)
+        if self.manual_search_import and provider_authorization is not None:
+            raise ValueError(
+                "manual Search import must not use automated provider authorization"
+            )
+        if self.manual_search_import and (
+            run_configuration is None
+            or run_configuration.get("discovery_method") != "MANUAL_SAVED_HTML"
+        ):
+            raise ValueError(
+                "manual Search import requires canonical local-file configuration"
+            )
         if provider_authorization is not None:
             expected_event = "RESUME" if self.is_resume else "START"
             if provider_authorization.event_type != expected_event:
@@ -356,6 +370,15 @@ class AuthoritativeSearchSession:
                         configuration=self.run_configuration,
                         configuration_hash=self.run_configuration_hash,
                         authorization=self.provider_authorization,
+                        recorded_at=now,
+                    )
+                elif self.manual_search_import:
+                    record_manual_search_import_start_evidence(
+                        connection,
+                        run_id=self.run_id,
+                        configuration=self.run_configuration,
+                        configuration_hash=self.run_configuration_hash,
+                        classifier_version="official-site-v1",
                         recorded_at=now,
                     )
                 connection.commit()
@@ -574,12 +597,14 @@ class AuthoritativeSearchSession:
         result_identity: str,
         classification,
     ) -> None:
-        if (
-            classification.classifier_version
-            != self.provider_authorization.classifier_version
-        ):
+        expected_classifier_version = (
+            self.provider_authorization.classifier_version
+            if self.provider_authorization is not None
+            else "official-site-v1" if self.manual_search_import else None
+        )
+        if classification.classifier_version != expected_classifier_version:
             raise RegistryUnavailableError(
-                "Classification version does not match provider authorization"
+                "Classification version does not match persisted run identity"
             )
         try:
             record_result_classification(

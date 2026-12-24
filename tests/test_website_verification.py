@@ -29,6 +29,7 @@ class WebsiteVerificationFixtureTests(TestCase):
                 evidence = extract_website_evidence(
                     case["html"], source_url=f"https://{case['id']}.test/",
                     http_status=case["status"],
+                    transport_error=case.get("transport_error", ""),
                 )
                 result = classify_website_verification(
                     evidence, expected_name=case["name"], target_country="Tunisia",
@@ -56,6 +57,32 @@ class WebsiteVerificationFixtureTests(TestCase):
             "FOREIGN_HEADQUARTERS_WITHOUT_VERIFIED_TARGET_BRANCH",
             result.reason_codes,
         )
+
+    def test_labeled_foreign_headquarters_alone_is_incomplete_not_mismatch(self):
+        evidence = extract_website_evidence(
+            """<title>Edeal</title><footer><h2>Siège social</h2>
+            <p>12 rue de Paris, Paris, France</p></footer>""",
+            source_url="https://edeal.test/",
+        )
+        result = classify_website_verification(evidence, expected_name="Edeal")
+        self.assertEqual(result.decision, WebsiteVerificationDecision.REVIEW)
+        self.assertNotIn("TARGET_GEOGRAPHY_MISMATCH", result.reason_codes)
+        self.assertIn(
+            "FOREIGN_HEADQUARTERS_WITHOUT_VERIFIED_TARGET_BRANCH",
+            result.reason_codes,
+        )
+
+    def test_country_only_evidence_does_not_prove_city_presence(self):
+        evidence = extract_website_evidence(
+            "<title>Acme</title><footer><p>Tunisie</p></footer>",
+            source_url="https://acme.test/",
+        )
+        result = classify_website_verification(
+            evidence, expected_name="Acme", target_country="Tunisia",
+            target_city="Sousse",
+        )
+        self.assertNotEqual(result.decision, WebsiteVerificationDecision.ACCEPT)
+        self.assertIn("INSUFFICIENT_GEOGRAPHIC_EVIDENCE", result.reason_codes)
 
     def test_tls_failure_is_review_even_when_html_would_accept(self):
         evidence = extract_website_evidence(

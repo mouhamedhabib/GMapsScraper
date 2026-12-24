@@ -500,7 +500,7 @@ def blocked_search_page(driver):
 
 def extract_organic_results(
     driver, limit, verbose=False, resolution_timeout=3.0,
-    resolution_cache=None,
+    resolution_cache=None, open_request=None,
 ):
     """Extract title/link pairs from rendered organic result containers."""
     classify_candidates = (
@@ -515,6 +515,7 @@ def extract_organic_results(
         include_diagnostics=classify_candidates,
         resolution_timeout=resolution_timeout,
         resolution_cache=resolution_cache,
+        open_request=open_request,
         displayed_domain_fallback=True,
     )
     normalized = []

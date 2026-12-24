@@ -281,13 +281,31 @@ def verify_search_candidates(
                 connection.close()
 
             if classification.decision is WebsiteVerificationDecision.ACCEPT:
-                observation = search_observation({
+                observation_payload = {
                     "company_name": candidate["name"],
                     "source_url": candidate["source_url"],
                     "address": classification.matched_geography,
                     "verification_run_id": verification_run_id,
                     "verification_evidence_hash": classification.evidence_hash,
-                }, query=candidate["query_text"], observed_at=observed_at)
+                }
+                if (
+                    session.run_configuration
+                    and session.run_configuration.get("discovery_method")
+                    == "MANUAL_SAVED_HTML"
+                ):
+                    observation_payload.update({
+                        "source": "manual_google_search_html",
+                        "manual_input_sha256": session.run_configuration.get(
+                            "input_html_sha256", ""
+                        ),
+                        "manual_import_provider": session.run_configuration.get(
+                            "provider", ""
+                        ),
+                    })
+                observation = search_observation(
+                    observation_payload,
+                    query=candidate["query_text"], observed_at=observed_at,
+                )
                 outcome = session.resolve(observation, query_index=candidate["query_index"])
                 _set_result_outcome(session, candidate, outcome.outcome)
                 counts["accepted"] += 1

@@ -2,6 +2,103 @@
 
 ## Status
 
+MI-01 Manual Search Import completed offline on 2026-12-24 with **FOCUSED
+OFFLINE PASS**. No equivalent supported saved-HTML path existed: the organic
+extractor was reusable, but the only authoritative company-Search entry points
+required a live browser and automated provider authorization. The new
+`manual_search_import.py` entry point accepts one locally saved Google Search
+HTML file plus its original query, records the exact input digest and bounded
+extraction diagnostics, and identifies the run provider as
+`LOCAL_SAVED_GOOGLE_SEARCH_HTML`. It creates no Google Search provider
+authorization event.
+
+`inspect` emits the deterministic Website Verification V2 cohort and exact
+authorization digests. `run` reuses official-site classification, schema-v11
+Website Verification V2, the shared resolver and transactional budgets,
+registry deduplication, and Search's manifest-last publication. Local website
+HTML can satisfy verification fully offline. Missing local evidence remains
+`REVIEW`; external website retrieval is disabled unless explicitly requested,
+and the existing exact website-verification authorization is validated before
+any fetch. Only verification `ACCEPT` outcomes reach identity resolution.
+Repeated imports therefore create no duplicate company.
+
+The single consolidated focused command passed 94 tests in 9.494 seconds:
+
+```bash
+.venv/bin/python -m unittest tests.test_manual_search_import \
+  tests.test_google_search_discovery tests.test_official_site_classifier \
+  tests.test_website_verification_coordinator \
+  tests.test_search_authoritative_integration tests.test_search_exports \
+  tests.test_company_registry_schema
+```
+
+The CLI is intentionally inspect-first because Website Verification V2 binds
+authorization to the exact candidate cohort. First run `inspect`, prepare a
+genuine authorization document from its exact digests, then run the import:
+
+```bash
+.venv/bin/python manual_search_import.py inspect \
+  --html /ABS/google-results.html --query 'software companies in Tunis' \
+  --run-id MANUAL_RUN_ID --verification-run-id WV_RUN_ID \
+  --maximum-results 20 --maximum-candidates 20 \
+  > /ABS/manual-import-scope.json
+
+.venv/bin/python manual_search_import.py run \
+  --html /ABS/google-results.html --query 'software companies in Tunis' \
+  --run-id MANUAL_RUN_ID --verification-run-id WV_RUN_ID \
+  --registry-path /ABS/disposable-schema-v11.db \
+  --export-directory /ABS/manual-search-exports \
+  --website-verification-authorization /ABS/website-verification.json \
+  --website-html 'https://company.example=/ABS/company-homepage.html' \
+  --maximum-results 20 --maximum-candidates 20 --maximum-new-companies 20
+```
+
+No live request, browser launch, production registry operation or migration,
+dependency change, Maps behavior change, commit, or push occurred. Remaining
+limitations are deliberate: one saved result page and one original query are
+accepted per run; JavaScript is not executed; opaque Google redirects are not
+resolved over the network during extraction; local website HTML is selected by
+normalized domain; and a fresh run ID is required for every repeated import.
+External website retrieval is opt-in via
+`--allow-external-website-requests` and still requires the exact existing
+Website Verification V2 authorization. Production Search acceptance remains
+NO-GO pending the separately approved live canary. Stop after MI-01.
+
+WV-FIX-07 Real-World Geographic Evidence Extraction completed offline on
+2026-12-24 with **FOCUSED OFFLINE PASS**. The exact defects were that website
+verification extracted geography only from JSON-LD organization addresses and
+literal `<address>` elements, did not represent headquarters separately, and
+treated any retained foreign address as complete mismatch evidence. This hid
+ordinary footer/contact addresses, including Whitecape's Akouda/Sousse address,
+and could retain Edeal's French headquarters while dropping its Tunisian office.
+
+Bounded `website-evidence-v2` now inspects leaf-like footer/contact text blocks,
+retains deterministic source paths, reuses shared country/city normalization
+including `Tunisie` to `Tunisia`, and labels explicit headquarters separately
+from explicit branches. `website-verification-v2` accepts Edeal only with the
+extracted Tunisian branch, accepts Whitecape's local footer address, keeps Ideal
+Conception HTTP 406 and TNI Informatique DNS failure at `REVIEW`, and keeps a
+true unlabeled foreign-only address at `REJECT`. An explicitly foreign
+headquarters alone is incomplete branch coverage and routes to `REVIEW` rather
+than false mismatch. Country-only evidence still cannot prove a requested city.
+Version increments preserve fail-closed exact authorization; schema and stored
+provenance shapes remain compatible.
+
+The final consolidated focused command passed 20 tests in 1.899 seconds:
+
+```bash
+.venv/bin/python -m unittest tests.test_website_verification \
+  tests.test_website_verification_persistence \
+  tests.test_website_verification_coordinator
+```
+
+No live request, browser launch, production registry operation, migration,
+dependency change, Maps change, commit, or push occurred. Remaining limitations
+are deliberate: extraction is limited to supported JSON-LD plus bounded visible
+address-like blocks and does not geocode, execute JavaScript, or infer a city
+from country-only evidence. Production acceptance remains pending the separately
+approved live canary; no follow-on task is active.
+
 WV-FIX-06 Operational Authorization Lifecycle completed offline on 2026-12-24.
 The confirmed blocker was real: fresh schema-v11 release preflight required the
 website-verification authorization document before discovery, but the exact

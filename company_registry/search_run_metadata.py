@@ -9,6 +9,9 @@ from company_registry.normalization import canonical_json
 from utils.provider_authorization import ValidatedProviderAuthorization
 
 
+MANUAL_SEARCH_IMPORT_PROVIDER = "LOCAL_SAVED_GOOGLE_SEARCH_HTML"
+
+
 def record_search_start_evidence(
     connection: sqlite3.Connection,
     *,
@@ -37,6 +40,32 @@ def record_search_start_evidence(
     append_search_authorization_event(
         connection, run_id=run_id, authorization=authorization,
         recorded_at=recorded_at,
+    )
+
+
+def record_manual_search_import_start_evidence(
+    connection: sqlite3.Connection,
+    *,
+    run_id: str,
+    configuration: dict[str, object],
+    configuration_hash: str,
+    classifier_version: str,
+    recorded_at: str,
+) -> None:
+    """Record a local-file import without inventing provider authorization."""
+    if configuration.get("discovery_method") != "MANUAL_SAVED_HTML":
+        raise ValueError("manual Search import configuration is not local-file scoped")
+    if configuration.get("input_html_sha256") is None:
+        raise ValueError("manual Search import configuration requires an input digest")
+    connection.execute(
+        """INSERT INTO discovery_run_metadata
+           (run_id, source_system, provider, operation, configuration_json,
+            configuration_hash, classifier_version, created_at)
+           VALUES (?, 'GOOGLE_SEARCH', ?, 'COMPANY_DISCOVERY', ?, ?, ?, ?)""",
+        (
+            run_id, MANUAL_SEARCH_IMPORT_PROVIDER, canonical_json(configuration),
+            configuration_hash, classifier_version, recorded_at,
+        ),
     )
 
 

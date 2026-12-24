@@ -24,8 +24,8 @@ from company_registry.normalization import (
 from utils.geography import extract_address_geography, normalize_country
 
 
-WEBSITE_EVIDENCE_VERSION = "website-evidence-v1"
-WEBSITE_VERIFICATION_CLASSIFIER_VERSION = "website-verification-v1"
+WEBSITE_EVIDENCE_VERSION = "website-evidence-v2"
+WEBSITE_VERIFICATION_CLASSIFIER_VERSION = "website-verification-v2"
 
 _MAX_HTML = 1_000_000
 _MAX_ITEMS_PER_KIND = 24
@@ -40,7 +40,12 @@ _BRANCH_MARKER = re.compile(
     re.IGNORECASE,
 )
 _BRANCH_ROLE_MARKER = re.compile(
-    r"\b(?:branch|office|agency|agence|bureau|succursale)\b", re.IGNORECASE,
+    r"\b(?:branch|office|agency|agence|bureau|succursale|implantation)\b",
+    re.IGNORECASE,
+)
+_HEADQUARTERS_ROLE_MARKER = re.compile(
+    r"\b(?:headquarters|head\s+office|hq|si[eè]ge(?:\s+social)?)\b",
+    re.IGNORECASE,
 )
 _GENERIC_IDENTITIES = frozenset({
     "", "home", "homepage", "welcome", "official site", "site officiel",
@@ -170,6 +175,52 @@ def _append(items: list[WebsiteEvidenceItem], item: WebsiteEvidenceItem) -> None
         items.append(item)
 
 
+def _visible_location_context(element) -> str:
+    """Return bounded nearby text without merging distinct location blocks."""
+    own_text = _bounded(element.get_text(" ", strip=True), 800)
+    if _BRANCH_ROLE_MARKER.search(own_text) or _HEADQUARTERS_ROLE_MARKER.search(own_text):
+        return own_text
+    parent = element.parent
+    if parent and getattr(parent, "name", "") not in {"body", "html"}:
+        return _bounded(parent.get_text(" ", strip=True), 800)
+    return own_text
+
+
+def _visible_location_role(context: str) -> str:
+    if _HEADQUARTERS_ROLE_MARKER.search(context):
+        return "HEADQUARTERS"
+    if _BRANCH_ROLE_MARKER.search(context):
+        return "BRANCH"
+    return ""
+
+
+def _append_visible_address(
+    addresses: list[WebsiteEvidenceItem],
+    branches: list[WebsiteEvidenceItem],
+    *,
+    value: str,
+    path: str,
+    source_url: str,
+    context: str,
+) -> None:
+    geography = extract_address_geography(value)
+    if not geography["country"] and not geography["city"]:
+        return
+    role = _visible_location_role(context)
+    address_item = WebsiteEvidenceItem(
+        kind=("HEADQUARTERS_ADDRESS" if role == "HEADQUARTERS" else "VISIBLE_ADDRESS"),
+        value=value, source_path=path, source_url=source_url,
+        country=geography["country"], city=geography["city"],
+    )
+    _append(addresses, address_item)
+    if role == "BRANCH":
+        _append(branches, WebsiteEvidenceItem(
+            kind="BRANCH", value=address_item.value,
+            source_path=address_item.source_path, source_url=source_url,
+            country=address_item.country, city=address_item.city,
+        ))
+
+
 def extract_website_evidence(
     html: str,
     *,
@@ -237,19 +288,37 @@ def extract_website_evidence(
 
     for index, element in enumerate(soup.find_all("address")[:_MAX_ITEMS_PER_KIND]):
         value = _bounded(element.get_text(" ", strip=True))
-        geography = extract_address_geography(value)
-        address_item = item(
-            "VISIBLE_ADDRESS", value, f"html.body.address[{index}]",
-            country=geography["country"], city=geography["city"],
+        _append_visible_address(
+            addresses, branches, value=value, path=f"html.body.address[{index}]",
+            source_url=source_url, context=_visible_location_context(element),
         )
-        _append(addresses, address_item)
-        context = _bounded(element.parent.get_text(" ", strip=True), 800) if element.parent else value
-        if _BRANCH_ROLE_MARKER.search(context):
-            _append(branches, WebsiteEvidenceItem(
-                kind="BRANCH", value=address_item.value,
-                source_path=address_item.source_path, source_url=source_url,
-                country=address_item.country, city=address_item.city,
-            ))
+
+    # Real company sites commonly use ordinary footer/contact blocks instead
+    # of semantic address tags.  Inspect only bounded, leaf-like text blocks so
+    # separate branches are not collapsed into one ambiguous page-wide value.
+    visible_blocks = soup.find_all(("p", "li", "div", "section", "footer"))
+    ordinary_index = 0
+    for element in visible_blocks:
+        if element.find_parent("address") or element.name == "address":
+            continue
+        if any(
+            child.name in {"p", "li", "div", "section", "footer", "address"}
+            and extract_address_geography(_bounded(child.get_text(" ", strip=True)))["country"]
+            for child in element.find_all(recursive=False)
+        ):
+            continue
+        value = _bounded(element.get_text(" ", strip=True))
+        geography = extract_address_geography(value)
+        if not geography["country"] and not geography["city"]:
+            continue
+        _append_visible_address(
+            addresses, branches, value=value,
+            path=f"html.body.visible_location[{ordinary_index}]",
+            source_url=source_url, context=_visible_location_context(element),
+        )
+        ordinary_index += 1
+        if ordinary_index >= _MAX_ITEMS_PER_KIND:
+            break
 
     payload = {
         "evidence_version": WEBSITE_EVIDENCE_VERSION,
@@ -363,16 +432,30 @@ def classify_website_verification(
         value for value in evidence.addresses
         if value.country and _country_key(value.country) != target
     ]
+    foreign_headquarters = [
+        value for value in foreign_addresses if value.kind == "HEADQUARTERS_ADDRESS"
+    ]
+    foreign_non_headquarters = [
+        value for value in foreign_addresses if value.kind != "HEADQUARTERS_ADDRESS"
+    ]
     local_branches = [
         value for value in evidence.branches
         if _country_key(value.country) == target
         and (not target_city_key or normalize_address(value.city) == target_city_key)
     ]
     if not local_addresses:
-        if foreign_addresses:
+        if foreign_non_headquarters:
             return _classification(
                 evidence, WebsiteVerificationDecision.REJECT,
                 ("IDENTITY_MATCH", "TARGET_GEOGRAPHY_MISMATCH"), identity=matched_name,
+            )
+        if foreign_headquarters:
+            return _classification(
+                evidence, WebsiteVerificationDecision.REVIEW,
+                (
+                    "IDENTITY_MATCH",
+                    "FOREIGN_HEADQUARTERS_WITHOUT_VERIFIED_TARGET_BRANCH",
+                ), identity=matched_name,
             )
         return _classification(
             evidence, WebsiteVerificationDecision.REVIEW,

@@ -13,15 +13,24 @@
     "status": 200,
     "decision": "ACCEPT",
     "reason": "VERIFIED_TARGET_BRANCH",
-    "html": "<html><head><title>Edeal</title><script type='application/ld+json'>{\"@context\":\"https://schema.org\",\"@type\":\"Organization\",\"name\":\"Edeal\",\"address\":{\"@type\":\"PostalAddress\",\"addressLocality\":\"Paris\",\"addressCountry\":\"France\"},\"subOrganization\":{\"@type\":\"LocalBusiness\",\"name\":\"Edeal Tunisia\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Centre Urbain Nord\",\"addressLocality\":\"Tunis\",\"addressCountry\":\"Tunisia\"}}}</script></head><body></body></html>"
+    "html": "<html><head><title>Edeal</title></head><body><footer><section><h2>Headquarters</h2><p>12 rue de Paris, Paris, France</p></section><section><h2>Tunisia office</h2><p>Centre Urbain Nord, Tunis, Tunisie</p></section></footer></body></html>"
   },
   {
-    "id": "tni_local_retailer",
-    "name": "TNI",
+    "id": "whitecape_real_footer",
+    "name": "Whitecape Technologies",
     "status": 200,
     "decision": "ACCEPT",
     "reason": "TARGET_GEOGRAPHY_MATCH",
-    "html": "<html><head><meta property='og:site_name' content='TNI'><title>TNI | Retail</title></head><body><h1>TNI</h1><address>10 Avenue Habib Bourguiba, Sfax, Tunisie</address></body></html>"
+    "html": "<html><head><title>Whitecape Technologies</title></head><body><footer><div class='contact-details'><p>Avenue de la République Akouda 4022 Sousse - Tunisie</p></div></footer></body></html>"
+  },
+  {
+    "id": "tni_informatique_dns_failure",
+    "name": "TNI Informatique",
+    "status": null,
+    "transport_error": "DNS resolution failed",
+    "decision": "REVIEW",
+    "reason": "TRANSPORT_FAILURE",
+    "html": ""
   },
   {
     "id": "ideal_conception_http_406",
