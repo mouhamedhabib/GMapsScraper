@@ -13,9 +13,10 @@
 
 ## Registry lifecycle
 
-- `company_registry/schema.py::SCHEMA_VERSION` is currently `10`. Writable
+- `company_registry/schema.py::SCHEMA_VERSION` is currently `11`. Writable
   schema-v8 compatibility remains for Maps; authorized Search discovery
-  requires v9; registry-linked contact evidence requires v10.
+  requires v9, registry-linked contact evidence requires v10, and the frozen
+  manual Search/Website Verification path requires v11.
 - Creation and migration are explicit operations. Runtime open validates an
   existing database and never silently upgrades it.
 - Foreign keys and bounded SQLite waiting are required. Decision/entity/budget

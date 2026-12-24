@@ -36,9 +36,8 @@ linked document.
 
 ## Planning and workflow
 
-- [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — MI-01 through MI-06
-  manual-import infrastructure is complete; production remains NO-GO pending
-  separate operational validation and approval.
+- [`planning/CURRENT_TASK.md`](planning/CURRENT_TASK.md) — FINAL-02 completed
+  with NO-GO; corrective maintenance and renewed validation are unapproved.
 - [`planning/ROADMAP.md`](planning/ROADMAP.md) — ordered project direction.
 - [`planning/GS-02_REMEDIATION_DESIGN.md`](planning/GS-02_REMEDIATION_DESIGN.md)
   — Search remediation architecture and stable task sequence.
@@ -46,6 +45,10 @@ linked document.
   — provenance-aware Website Verification identity policy and decision matrix.
 - [`planning/MI-06_FINAL_CLOSURE.md`](planning/MI-06_FINAL_CLOSURE.md) — final
   manual-import implementation and repeat-run validation evidence.
+- [`planning/FINAL-01_SCOPE_FREEZE.md`](planning/FINAL-01_SCOPE_FREEZE.md) —
+  release scope freeze, OP-01 results, OP-02 deferrals, and FINAL-02 checklist.
+- [`planning/FINAL-02_RELEASE_VALIDATION.md`](planning/FINAL-02_RELEASE_VALIDATION.md)
+  — read-only production and pilot evidence; release decision is NO-GO.
 - [`planning/BACKLOG.md`](planning/BACKLOG.md) — unapproved candidate work.
 - [`planning/DECISIONS.md`](planning/DECISIONS.md) — concise durable decisions.
 - [`workflows/AGENT_WORKFLOW.md`](workflows/AGENT_WORKFLOW.md) — task protocol.

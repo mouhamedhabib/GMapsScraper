@@ -4,7 +4,7 @@
 
 `company_registry/` is the shared SQLite identity, lifecycle, qualification,
 and registry-derived publication layer. Current source declares schema version
-9 while retaining writable schema-v8 compatibility for Maps. It is stabilized
+11 while retaining writable schema-v8 compatibility for Maps. It is stabilized
 for the guarded Maps path. GS02-IMP-02 composes its v8-compatible
 lease, lifecycle, and identity primitives in the independent Search coordinator.
 GS02-IMP-03 also reuses its v8 query ledger, result telemetry, and query-decision
@@ -16,8 +16,8 @@ orphan reconciler while preserving Maps resume defaults. GS02-IMP-07 adds v9
 immutable Search metadata and result-classification tables, append-only
 authorization events, and transactional recording hooks. Search-specific
 publication/recovery is implemented, and guarded Maps/Search release parents
-now share a registry-derived OS lock. Proposed v10 contact additions remain
-design.
+now share a registry-derived OS lock. Schema v10 contact evidence and schema
+v11 Website Verification are implemented; runtime opening never migrates.
 
 ## Core interfaces
 

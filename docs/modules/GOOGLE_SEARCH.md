@@ -70,6 +70,15 @@ manual-import infrastructure milestone is complete; exact usage and gates are
 in the [manual-import workflow](../workflows/MANUAL_SEARCH_IMPORT.md), with
 final evidence in the [MI-06 closure](../planning/MI-06_FINAL_CLOSURE.md).
 
+OP-01 then completed a bounded operational pilot for `entreprise informatique
+Monastir Tunisie`: 9 results produced 1 automatic acceptance (Iminfo), 8 review
+candidates, and 0 rejects without operator identities. Schema-v11 integrity,
+zero foreign-key violations, all 3 artifact hashes, one company, and one valid
+Monastir branch were verified; questionable Tunis branch evidence was not
+persisted. OP-02 recorded improvement opportunities without implementation.
+The implementation is now frozen under
+[`FINAL-01`](../planning/FINAL-01_SCOPE_FREEZE.md).
+
 ## Confirmed implementation surface
 
 Targeted source inspection confirms:
@@ -218,8 +227,9 @@ provider authorization. A live driver handshake remains unperformed.
   unchanged when no adapter is supplied. Contact and combined exports require
   explicit successful enrichment-run IDs, reject source mismatch, and never
   select an unscoped latest value. Omission preserves the unified v1 contract.
-- Official-site precision and current live Google behavior remain unmeasured;
-  no live corpus was used. Website Verification V3 requires provenance-aware
+- General official-site precision and current live Google behavior remain
+  unmeasured beyond the bounded OP-01 pilot. Website Verification V3 requires
+  provenance-aware
   candidate identity plus independent first-party and domain corroboration;
   domain-only, self-validating page identity, lookalike domains, and ambiguous
   identities cannot reach `ACCEPT`.
@@ -227,13 +237,11 @@ provider authorization. A live driver handshake remains unperformed.
   immutable. New runs require V3 evidence/classifier versions, the
   `provenance-aware-identity-v1` configuration, and provider policy v2; exact
   incompatible authorization is rejected before fetching.
-- GS02-IMP-00 through GS02-IMP-13 and MI-01 through MI-06 manual-import work are
-  complete offline. The latest recorded full offline suite passes 1,093 tests,
-  and the MI-06 repeat publication passes independent repository verification.
-  Independent
-  production acceptance remains NO-GO pending a separately approved successful
-  live canary; no live request, production operation, or hybrid work is
-  approved.
+- GS02-IMP-00 through GS02-IMP-13 and MI-01 through MI-06 are complete. The
+  latest recorded full offline suite is the previously completed 1,093-test
+  pass; FINAL-01 did not rerun it. OP-01 is complete, OP-02 is documentation-
+  only, and FINAL-02 read-only production-registry readiness validation remains
+  pending separate approval. Production readiness is not yet declared.
 
 ## Relevant tests and documentation
 

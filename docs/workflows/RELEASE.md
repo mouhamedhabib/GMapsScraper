@@ -43,9 +43,11 @@ non-protected registry. It requires exact START/RESUME provider authorization,
 safe isolated paths, explicit compatible browser components, exact positive
 `--max-pages-per-query` and `--max-runtime-seconds` controls, a verified
 pre-run backup, verified `SUCCESS` publication, and a verified post-run backup. Its
-presence does not approve a live operation or production mutation. A future
-canary still requires separate task-specific operator approval and an unexpired
-exact-scope authorization document.
+presence does not approve a live operation or production mutation. OP-01 is
+complete, but production readiness is not declared. FINAL-02 is limited to the
+separately approved, bounded validation in the
+[`FINAL-01 checklist`](../planning/FINAL-01_SCOPE_FREEZE.md#final-02-bounded-validation-checklist).
+FINAL-03 requires its own approval after successful FINAL-02 evidence.
 
 Guarded Maps and Search run/resume operations use the same non-blocking lock for
 the resolved registry from pre-backup validation through execution, artifact

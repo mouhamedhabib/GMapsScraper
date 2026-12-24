@@ -6,6 +6,11 @@ GMapsScraper is a multi-threaded Python command-line tool that collects business
 > [documentation index](docs/INDEX.md). Historical phase reports are retained
 > for evidence but are not the current operational source of truth.
 
+> **Release status:** FINAL-02 completed with **NO-GO**. The bounded OP-01 pilot
+> passed, but the operational registry requires approved schema and stale-run
+> remediation before renewed validation. FINAL-03 is not approved. See the
+> [release validation](docs/planning/FINAL-02_RELEASE_VALIDATION.md).
+
 > This project is based on [GMapsScraper](https://github.com/Anonym0usWork1221/GMapsScraper) by Abdul Moez and has been modified and further developed to improve website contact extraction and turn raw Google Maps results into deduplicated, review-ready lead datasets.
 
 ## Features
@@ -290,9 +295,11 @@ therefore remain in `leads_master.csv` and do not enter `leads_ready.csv` until
 a future, separate process obtains and validates an email address.
 
 Google Search also exposes opt-in SQLite-authoritative modes while preserving
-the legacy default and `--company-registry-shadow` compatibility. Search is
-currently production NO-GO. If a canary or later production operation is
-separately approved, it must use the guarded release wrapper, an existing
+the legacy default and `--company-registry-shadow` compatibility. The OP-01
+pilot is complete, but FINAL-02 found schema and stale-run blockers in the
+operational registry. Corrective maintenance, renewed validation, and FINAL-03
+all require separate approval. Any later approved operation must use the
+guarded release wrapper and an existing
 schema-v9-or-newer registry, an exact unexpired authorization document,
 explicit compatible Chrome/ChromeDriver paths, safe isolated output/backup
 locations, and a new or eligible interrupted Search run ID:

@@ -22,20 +22,22 @@
 | 18 | GS02-IMP-13 explicit contact/combined exports and WV-03 final offline acceptance | Complete offline; OFFLINE GO | Explicit enrichment-run selection and the full 1,070-test Search/Website Verification regression pass with Maps and schema-v8-v10 compatibility preserved |
 | 19 | MI-03 provenance-aware identity handoff | Complete offline; full suite pass | V3 typed identity provenance and conservative corroboration replace raw-title authority without schema or resolver changes |
 | 20 | MI-01 through MI-06 manual saved-HTML import | COMPLETE; repeat-run verified | Exact operator mapping is bound through inspection, authorization, and execution; the isolated repeat resolves the original company as KNOWN with zero additional NEW or budget use |
-| 21 | Independent Search operational acceptance | PRODUCTION NO-GO; pending separate approval | Separately approved operational validation succeeds with verified safeguards and publication |
-| 22 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
-| 23 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
+| 21 | OP-01 bounded operational pilot | Complete | Query produced 9 results: 1 accepted, 8 review, 0 rejected; schema-v11 integrity, foreign keys, all 3 artifact hashes, and conservative branch persistence verified |
+| 22 | OP-02 investigation | Complete; no implementation | Improvement opportunities recorded without changing the release candidate |
+| 23 | FINAL-01 scope freeze and release documentation | Complete | Existing implementation frozen; release record and bounded FINAL-02 checklist published |
+| 24 | FINAL-02 bounded release validation | Complete; NO-GO | OP-01 evidence passed, but the operational registry is schema v8 and has one stale `RUNNING` run |
+| 25 | FINAL-03 operational release | Blocked; not approved | Schema-v11 readiness and stale-run resolution are validated, then explicit release approval is granted |
 
-Google Maps remains the stabilized production baseline while Search is
-investigated. Batch 03 Maps operation is a separate operator workflow with its
-own unresolved inputs and launch approval; it is not implied by this roadmap.
+Google Maps remains the stabilized production baseline. Search release scope is
+frozen after OP-01 and OP-02; no hybrid or feature-expansion phase is part of
+the current release sequence.
 See [ADR-01](DECISIONS.md#adr-01--independent-discovery-first-hybrid-later) for
 the canonical architecture decision. Roadmap rows summarize gates and do not
 duplicate or expand that decision. See the
 [GS-01 audit](../audits/GS-01_GOOGLE_SEARCH_AUDIT.md) for the current Search
 evidence and the
-[GS-02 design](GS-02_REMEDIATION_DESIGN.md) for the unapproved implementation
-sequence.
+[FINAL-02 validation](FINAL-02_RELEASE_VALIDATION.md) for the current release
+decision.
 
 Roadmap presence never grants execution authority. Update status only when the
 task's evidence and approval gates are satisfied.

@@ -39,10 +39,11 @@ documents linked above are canonical when they disagree.
 
 ## Current task and navigation
 
-No implementation or live task is approved. GS-02 remediation design and
-**GS02-IMP-00** through **GS02-IMP-13** are complete offline. Independent
-production acceptance remains **NO-GO** until a separately approved live canary
-passes; do not begin it merely because it appears in the roadmap or design.
+FINAL-02 is complete with **NO-GO**. The OP-01 pilot evidence passed, but the
+designated operational registry is schema v8 and has one stale `RUNNING` run.
+The FINAL-01 scope freeze remains active. Corrective maintenance and renewed
+bounded validation require explicit approval; FINAL-03 is not approved. See
+[`docs/planning/FINAL-02_RELEASE_VALIDATION.md`](docs/planning/FINAL-02_RELEASE_VALIDATION.md).
 
 - Project facts and boundaries: [`docs/core/PROJECT_CONTEXT.md`](docs/core/PROJECT_CONTEXT.md)
 - Architecture and data flow: [`docs/core/ARCHITECTURE.md`](docs/core/ARCHITECTURE.md)

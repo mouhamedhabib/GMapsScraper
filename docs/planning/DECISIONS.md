@@ -50,6 +50,7 @@ Phase II requires a separately approved design and implementation task.
 | D-015 | Use tracked `AGENTS.md` + `docs/` as canonical documentation; retain ignored legacy context only as noncanonical history. | Accepted in GS-00 |
 | D-016 | Use progressive disclosure and one canonical location per current fact; preserve phase reports in place and index them. | Accepted in GS-00 |
 | D-017 | Treat provider Search titles as non-authoritative identity evidence. Website acceptance requires provenance-aware candidate identity corroborated by independent first-party identity and domain brand; ambiguity reviews and established conflicts reject. | Accepted in MI-03 |
+| D-018 | Freeze the existing implementation for release. Before FINAL-03, reopen implementation only for a confirmed data-integrity, incorrect-acceptance, duplicate-persistence, or core-operational blocker; defer all quality and acceptance-rate improvements. | Accepted in FINAL-01 |
 
 When a decision changes, append or supersede it explicitly; do not silently
 rewrite historical evidence.
