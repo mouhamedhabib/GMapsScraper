@@ -24,8 +24,9 @@ from company_registry.normalization import (
 from utils.geography import extract_address_geography, normalize_country
 
 
-WEBSITE_EVIDENCE_VERSION = "website-evidence-v2"
-WEBSITE_VERIFICATION_CLASSIFIER_VERSION = "website-verification-v2"
+WEBSITE_EVIDENCE_VERSION = "website-evidence-v3"
+WEBSITE_VERIFICATION_CLASSIFIER_VERSION = "website-verification-v3"
+IDENTITY_HANDOFF_POLICY_VERSION = "provenance-aware-identity-v1"
 
 _MAX_HTML = 1_000_000
 _MAX_ITEMS_PER_KIND = 24
@@ -51,6 +52,7 @@ _GENERIC_IDENTITIES = frozenset({
     "", "home", "homepage", "welcome", "official site", "site officiel",
     "contact", "about us", "accueil",
 })
+_TITLE_SEPARATOR = re.compile(r"\s+(?:\||[-–—:·])\s+")
 _LEGAL_SUFFIXES = frozenset({
     "company", "co", "corp", "corporation", "inc", "incorporated", "llc",
     "limited", "ltd", "plc", "sa", "sarl", "sas", "spa", "group", "groupe",
@@ -61,6 +63,11 @@ _REASON_CODES = frozenset({
     "INSUFFICIENT_GEOGRAPHIC_EVIDENCE", "TARGET_GEOGRAPHY_MISMATCH",
     "TARGET_GEOGRAPHY_MATCH", "VERIFIED_TARGET_BRANCH",
     "FOREIGN_HEADQUARTERS_WITHOUT_VERIFIED_TARGET_BRANCH",
+    "AMBIGUOUS_FIRST_PARTY_IDENTITY", "AMBIGUOUS_OPERATOR_IDENTITY",
+    "EXPLICIT_OPERATOR_IDENTITY", "EXPLICIT_OPERATOR_IDENTITY_CONFLICT",
+    "SEARCH_TITLE_IDENTITY", "BRANDED_TITLE_MATCH", "DOMAIN_BRAND_MATCH",
+    "FIRST_PARTY_IDENTITY_MATCH", "STRUCTURED_ORGANIZATION_IDENTITY",
+    "CANDIDATE_DOMAIN_MISMATCH",
 })
 
 
@@ -68,6 +75,53 @@ class WebsiteVerificationDecision(str, Enum):
     ACCEPT = "ACCEPT"
     REVIEW = "REVIEW"
     REJECT = "REJECT"
+
+
+class CandidateIdentitySource(str, Enum):
+    SEARCH_RESULT_TITLE = "SEARCH_RESULT_TITLE"
+    OPERATOR_PROVIDED = "OPERATOR_PROVIDED"
+
+
+class CandidateIdentityAuthority(str, Enum):
+    EVIDENCE_ONLY = "EVIDENCE_ONLY"
+    AUTHORITATIVE = "AUTHORITATIVE"
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateIdentity:
+    """One bounded identity assertion with explicit origin and authority."""
+
+    value: str
+    source: CandidateIdentitySource
+    provenance: str
+    authority: CandidateIdentityAuthority
+
+    @classmethod
+    def from_dict(cls, value: dict[str, object]) -> CandidateIdentity:
+        if set(value) != {"value", "source", "provenance", "authority"}:
+            raise ValueError("candidate identity fields do not match contract")
+        return cls(
+            value=str(value["value"]),
+            source=CandidateIdentitySource(value["source"]),
+            provenance=str(value["provenance"]),
+            authority=CandidateIdentityAuthority(value["authority"]),
+        )
+
+    def __post_init__(self) -> None:
+        value = _bounded(self.value, 300)
+        provenance = _bounded(self.provenance, 300)
+        if not value or not provenance:
+            raise ValueError("candidate identity value and provenance must be non-empty")
+        expected = {
+            CandidateIdentitySource.SEARCH_RESULT_TITLE:
+                CandidateIdentityAuthority.EVIDENCE_ONLY,
+            CandidateIdentitySource.OPERATOR_PROVIDED:
+                CandidateIdentityAuthority.AUTHORITATIVE,
+        }
+        if expected.get(self.source) is not self.authority:
+            raise ValueError("candidate identity source and authority do not match")
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "provenance", provenance)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +142,7 @@ class WebsiteEvidence:
     normalized_domain: str
     http_status: int | None
     transport_error: str
+    candidate_identities: tuple[CandidateIdentity, ...]
     identity: tuple[WebsiteEvidenceItem, ...]
     organizations: tuple[WebsiteEvidenceItem, ...]
     addresses: tuple[WebsiteEvidenceItem, ...]
@@ -227,10 +282,14 @@ def extract_website_evidence(
     source_url: str,
     http_status: int | None = 200,
     transport_error: str = "",
+    candidate_identities: Iterable[CandidateIdentity] = (),
 ) -> WebsiteEvidence:
     """Extract bounded first-party identity and location evidence from HTML."""
     source_url = _bounded(source_url, 1200)
     error = _bounded(transport_error, 160)
+    candidates = tuple(candidate_identities)
+    if len(candidates) > 4 or any(not isinstance(value, CandidateIdentity) for value in candidates):
+        raise ValueError("website evidence candidate identities are invalid")
     soup = BeautifulSoup(str(html or "")[:_MAX_HTML], "html.parser")
     identity: list[WebsiteEvidenceItem] = []
     organizations: list[WebsiteEvidenceItem] = []
@@ -252,7 +311,6 @@ def extract_website_evidence(
             _append(identity, item("SITE_NAME", element.get("content"), path))
     if soup.title:
         title = _bounded(soup.title.get_text(" ", strip=True), 300)
-        title = re.split(r"\s+(?:\||[-–—])\s+", title, maxsplit=1)[0]
         _append(identity, item("TITLE", title, "html.head.title"))
     heading = soup.find("h1")
     if heading:
@@ -326,6 +384,7 @@ def extract_website_evidence(
         "normalized_domain": normalize_domain(source_url),
         "http_status": http_status,
         "transport_error": error,
+        "candidate_identities": [asdict(value) for value in candidates],
         "identity": [asdict(value) for value in identity],
         "organizations": [asdict(value) for value in organizations],
         "addresses": [asdict(value) for value in addresses],
@@ -337,6 +396,7 @@ def extract_website_evidence(
         normalized_domain=normalize_domain(source_url),
         http_status=http_status,
         transport_error=error,
+        candidate_identities=candidates,
         identity=tuple(identity), organizations=tuple(organizations),
         addresses=tuple(addresses), branches=tuple(branches),
         evidence_hash=sha256(canonical_json(payload).encode("utf-8")).hexdigest(),
@@ -359,6 +419,137 @@ def _identity_matches(expected: str, observed: str) -> bool:
         return True
     suffixes = ("tunisia", "tunisie", "tunis")
     return any(observed_key == expected_key + suffix for suffix in suffixes)
+
+
+def _identities_compatible(first: str, second: str) -> bool:
+    return _identity_matches(first, second) or _identity_matches(second, first)
+
+
+def _domain_brand_key(domain: str) -> str:
+    label = str(domain or "").split(".", 1)[0]
+    try:
+        label = label.encode("ascii").decode("idna")
+    except (UnicodeError, UnicodeDecodeError):
+        pass
+    return _identity_key(label)
+
+
+def _domain_matches_identity(domain: str, identity: str) -> bool:
+    domain_key = _domain_brand_key(domain)
+    identity_key = _identity_key(identity)
+    return bool(domain_key and identity_key and domain_key == identity_key)
+
+
+def _branded_title_matches(title: str, identity: str) -> bool:
+    """Match only the full title or an explicit bounded title segment."""
+    identity_key = _identity_key(identity)
+    if not identity_key:
+        return False
+    segments = [title, *_TITLE_SEPARATOR.split(title)[:4]]
+    return any(_identity_key(segment) == identity_key for segment in segments)
+
+
+def _meaningful_identity_values(evidence: WebsiteEvidence) -> tuple[str, ...]:
+    return tuple(
+        item.value for item in evidence.identity
+        if normalize_name(item.value) not in _GENERIC_IDENTITIES
+        and _identity_key(item.value)
+    )
+
+
+def _incompatible_values(values: Iterable[str]) -> bool:
+    unique: list[str] = []
+    for value in values:
+        if not any(_identities_compatible(value, old) for old in unique):
+            unique.append(value)
+    return len(unique) > 1
+
+
+def _identity_classification(evidence: WebsiteEvidence):
+    """Return an early classification or a corroborated identity and rules."""
+    structured = tuple(item.value for item in evidence.organizations if _identity_key(item.value))
+    first_party = structured or _meaningful_identity_values(evidence)
+    operators = tuple(
+        item.value for item in evidence.candidate_identities
+        if item.source is CandidateIdentitySource.OPERATOR_PROVIDED
+    )
+    titles = tuple(
+        item.value for item in evidence.candidate_identities
+        if item.source is CandidateIdentitySource.SEARCH_RESULT_TITLE
+    )
+
+    if _incompatible_values(structured):
+        return _classification(
+            evidence, WebsiteVerificationDecision.REVIEW,
+            ("AMBIGUOUS_FIRST_PARTY_IDENTITY",),
+        )
+    if _incompatible_values(operators):
+        return _classification(
+            evidence, WebsiteVerificationDecision.REVIEW,
+            ("AMBIGUOUS_OPERATOR_IDENTITY",),
+        )
+    if not first_party:
+        return _classification(
+            evidence, WebsiteVerificationDecision.REVIEW,
+            ("INSUFFICIENT_IDENTITY_EVIDENCE",),
+        )
+
+    if operators:
+        operator = operators[0]
+        matched = next(
+            (value for value in first_party if _identities_compatible(operator, value)),
+            "",
+        )
+        if not matched:
+            return _classification(
+                evidence, WebsiteVerificationDecision.REJECT,
+                ("EXPLICIT_OPERATOR_IDENTITY_CONFLICT", "IDENTITY_CONFLICT"),
+            )
+        if not _domain_matches_identity(evidence.normalized_domain, operator):
+            return _classification(
+                evidence, WebsiteVerificationDecision.REVIEW,
+                (
+                    "EXPLICIT_OPERATOR_IDENTITY", "FIRST_PARTY_IDENTITY_MATCH",
+                    "CANDIDATE_DOMAIN_MISMATCH",
+                ), identity=matched,
+            )
+        reasons = [
+            "EXPLICIT_OPERATOR_IDENTITY", "FIRST_PARTY_IDENTITY_MATCH",
+            "DOMAIN_BRAND_MATCH", "IDENTITY_MATCH",
+        ]
+        if structured:
+            reasons.insert(2, "STRUCTURED_ORGANIZATION_IDENTITY")
+        return matched, tuple(reasons)
+
+    for first_party_name in first_party:
+        if not _domain_matches_identity(evidence.normalized_domain, first_party_name):
+            continue
+        if any(_branded_title_matches(title, first_party_name) for title in titles):
+            reasons = [
+                "SEARCH_TITLE_IDENTITY", "BRANDED_TITLE_MATCH",
+                "FIRST_PARTY_IDENTITY_MATCH", "DOMAIN_BRAND_MATCH",
+                "IDENTITY_MATCH",
+            ]
+            if structured:
+                reasons.insert(3, "STRUCTURED_ORGANIZATION_IDENTITY")
+            return first_party_name, tuple(reasons)
+
+    domain_branded_titles = tuple(
+        title for title in titles
+        if any(
+            _domain_brand_key(evidence.normalized_domain) == _identity_key(segment)
+            for segment in [title, *_TITLE_SEPARATOR.split(title)[:4]]
+        )
+    )
+    if domain_branded_titles and structured:
+        return _classification(
+            evidence, WebsiteVerificationDecision.REJECT,
+            ("SEARCH_TITLE_IDENTITY", "DOMAIN_BRAND_MATCH", "IDENTITY_CONFLICT"),
+        )
+    return _classification(
+        evidence, WebsiteVerificationDecision.REVIEW,
+        ("INSUFFICIENT_IDENTITY_EVIDENCE",),
+    )
 
 
 def _country_key(value: object) -> str:
@@ -386,7 +577,6 @@ def _classification(
 def classify_website_verification(
     evidence: WebsiteEvidence,
     *,
-    expected_name: str,
     target_country: str = "Tunisia",
     target_city: str = "",
 ) -> WebsiteVerificationClassification:
@@ -403,23 +593,10 @@ def classify_website_verification(
             evidence, WebsiteVerificationDecision.REVIEW, ("HTTP_ACCESS_FAILURE",),
         )
 
-    observed_names = [value.value for value in evidence.identity]
-    matched_name = next(
-        (value for value in observed_names if _identity_matches(expected_name, value)), "",
-    )
-    meaningful_names = [
-        value for value in observed_names
-        if normalize_name(value) not in _GENERIC_IDENTITIES and _identity_key(value)
-    ]
-    if not matched_name:
-        if meaningful_names:
-            return _classification(
-                evidence, WebsiteVerificationDecision.REJECT, ("IDENTITY_CONFLICT",),
-            )
-        return _classification(
-            evidence, WebsiteVerificationDecision.REVIEW,
-            ("INSUFFICIENT_IDENTITY_EVIDENCE",),
-        )
+    identity_result = _identity_classification(evidence)
+    if isinstance(identity_result, WebsiteVerificationClassification):
+        return identity_result
+    matched_name, identity_reasons = identity_result
 
     target = _country_key(target_country)
     target_city_key = normalize_address(target_city)
@@ -447,31 +624,31 @@ def classify_website_verification(
         if foreign_non_headquarters:
             return _classification(
                 evidence, WebsiteVerificationDecision.REJECT,
-                ("IDENTITY_MATCH", "TARGET_GEOGRAPHY_MISMATCH"), identity=matched_name,
+                (*identity_reasons, "TARGET_GEOGRAPHY_MISMATCH"), identity=matched_name,
             )
         if foreign_headquarters:
             return _classification(
                 evidence, WebsiteVerificationDecision.REVIEW,
                 (
-                    "IDENTITY_MATCH",
+                    *identity_reasons,
                     "FOREIGN_HEADQUARTERS_WITHOUT_VERIFIED_TARGET_BRANCH",
                 ), identity=matched_name,
             )
         return _classification(
             evidence, WebsiteVerificationDecision.REVIEW,
-            ("IDENTITY_MATCH", "INSUFFICIENT_GEOGRAPHIC_EVIDENCE"),
+            (*identity_reasons, "INSUFFICIENT_GEOGRAPHIC_EVIDENCE"),
             identity=matched_name,
         )
     if foreign_addresses and not local_branches:
         return _classification(
             evidence, WebsiteVerificationDecision.REVIEW,
             (
-                "IDENTITY_MATCH", "TARGET_GEOGRAPHY_MATCH",
+                *identity_reasons, "TARGET_GEOGRAPHY_MATCH",
                 "FOREIGN_HEADQUARTERS_WITHOUT_VERIFIED_TARGET_BRANCH",
             ), identity=matched_name, geography=local_addresses[0].value,
         )
 
-    reasons = ["IDENTITY_MATCH", "TARGET_GEOGRAPHY_MATCH"]
+    reasons = [*identity_reasons, "TARGET_GEOGRAPHY_MATCH"]
     if foreign_addresses:
         reasons.append("VERIFIED_TARGET_BRANCH")
     return _classification(

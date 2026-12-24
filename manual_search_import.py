@@ -17,6 +17,7 @@ from company_registry.search_authoritative import AuthoritativeSearchSession
 from company_registry.search_run_metadata import MANUAL_SEARCH_IMPORT_PROVIDER
 from company_registry.storage import open_registry_readonly
 from company_registry.website_verification_coordinator import (
+    website_verification_operator_identities_digest,
     fetch_website_bounded,
     verify_search_candidates,
 )
@@ -33,6 +34,7 @@ from utils.official_site_classifier import (
     classify_official_site,
 )
 from utils.search_run_config import WEBSITE_VERIFICATION_POLICY_REQUIRED
+from utils.website_verification import IDENTITY_HANDOFF_POLICY_VERSION
 
 
 MANUAL_IMPORT_FORMAT = "manual-google-search-html-import-v1"
@@ -184,6 +186,8 @@ def inspect_manual_search_import(
         "target_country": str(target_country).strip(),
         "target_city": str(target_city).strip(),
         "maximum_candidates": maximum_candidates,
+        "identity_policy": IDENTITY_HANDOFF_POLICY_VERSION,
+        "operator_identities_sha256": website_verification_operator_identities_digest(None),
     }
     decisions: dict[str, int] = {}
     for classification in extraction["classifications"]:

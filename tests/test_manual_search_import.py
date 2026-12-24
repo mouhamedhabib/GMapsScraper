@@ -31,7 +31,7 @@ from utils.website_verification_authorization import (
 
 SEARCH_HTML = """<!doctype html><html><body>
 <div class="g">
-  <a href="https://acme.test/about"><h3>Acme</h3></a>
+  <a href="https://acme.test/about"><h3>Acme | Custom software development in Tunisia</h3></a>
   <cite>acme.test › about</cite>
   <div class="VwiC3b">Acme software company in Tunis.</div>
 </div>
@@ -158,6 +158,7 @@ class ManualSearchImportTests(TestCase):
             self.assertEqual(raw["source"], "manual_google_search_html")
             self.assertEqual(raw["manual_input_sha256"], inspection["input_html_sha256"])
             self.assertEqual(raw["source_query"], "software companies in Tunis")
+            self.assertEqual(raw["company_name"], "Acme")
         finally:
             connection.close()
 

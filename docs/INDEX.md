@@ -41,6 +41,8 @@ linked document.
 - [`planning/ROADMAP.md`](planning/ROADMAP.md) — ordered project direction.
 - [`planning/GS-02_REMEDIATION_DESIGN.md`](planning/GS-02_REMEDIATION_DESIGN.md)
   — Search remediation architecture and stable task sequence.
+- [`planning/MI-03_IDENTITY_HANDOFF_DESIGN.md`](planning/MI-03_IDENTITY_HANDOFF_DESIGN.md)
+  — provenance-aware Website Verification identity policy and decision matrix.
 - [`planning/BACKLOG.md`](planning/BACKLOG.md) — unapproved candidate work.
 - [`planning/DECISIONS.md`](planning/DECISIONS.md) — concise durable decisions.
 - [`workflows/AGENT_WORKFLOW.md`](workflows/AGENT_WORKFLOW.md) — task protocol.

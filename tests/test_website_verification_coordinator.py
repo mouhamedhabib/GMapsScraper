@@ -17,6 +17,7 @@ from company_registry.query_observability import (
 from company_registry.search_authoritative import AuthoritativeSearchSession
 from company_registry.storage import initialize_registry, open_registry
 from company_registry.website_verification_coordinator import (
+    website_verification_operator_identities_digest,
     inspect_website_verification_cohort,
     verify_search_candidates,
 )
@@ -29,7 +30,14 @@ from utils.search_run_config import (
     WEBSITE_VERIFICATION_POLICY_REQUIRED,
     build_search_run_configuration,
 )
-from utils.website_verification import WEBSITE_EVIDENCE_VERSION, WEBSITE_VERIFICATION_CLASSIFIER_VERSION
+from utils.website_verification import (
+    CandidateIdentity,
+    IDENTITY_HANDOFF_POLICY_VERSION,
+    WEBSITE_EVIDENCE_VERSION,
+    WEBSITE_VERIFICATION_CLASSIFIER_VERSION,
+    classify_website_verification,
+    extract_website_evidence,
+)
 from utils.website_verification_authorization import AUTHORIZATION_FORMAT_VERSION, SUPPORTED_POLICY_REFERENCE
 
 
@@ -117,11 +125,18 @@ class WebsiteVerificationCoordinatorTests(TestCase):
         finally:
             connection.close()
 
-    def authorization(self, session, cohort, maximum=5, verification_run_id=None, **changes):
+    def authorization(
+        self, session, cohort, maximum=5, verification_run_id=None,
+        operator_identities=None, **changes,
+    ):
         now = datetime.now(timezone.utc)
         configuration = {
             "target_country": "Tunisia", "target_city": "",
             "maximum_candidates": maximum,
+            "identity_policy": IDENTITY_HANDOFF_POLICY_VERSION,
+            "operator_identities_sha256": website_verification_operator_identities_digest(
+                operator_identities
+            ),
         }
         document = {
             "authorization_id": "wv-auth", "format_version": AUTHORIZATION_FORMAT_VERSION,
@@ -145,14 +160,19 @@ class WebsiteVerificationCoordinatorTests(TestCase):
     def accepted(_url):
         return {"html": "<title>Acme</title><address>Tunis, Tunisia</address>", "http_status": 200}
 
-    def verify(self, session, cohort, fetcher=None, maximum=5, authorization=None):
+    def verify(
+        self, session, cohort, fetcher=None, maximum=5, authorization=None,
+        operator_identities=None,
+    ):
         verification_run_id = f"wv-{session.run_id}"
         return verify_search_candidates(
             session, verification_run_id=verification_run_id,
             authorization_document=authorization or self.authorization(
                 session, cohort, maximum, verification_run_id=verification_run_id,
+                operator_identities=operator_identities,
             ),
             maximum_candidates=maximum, fetcher=fetcher or self.accepted,
+            operator_identities=operator_identities,
         )
 
     def scalar(self, sql):
@@ -186,6 +206,94 @@ class WebsiteVerificationCoordinatorTests(TestCase):
         self.assertEqual(result["accepted"], 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM website_verification_candidates"), 1)
+
+    def test_descriptive_title_provenance_persists_and_direct_decision_matches(self):
+        session = self.session("descriptive-title")
+        title = "Acme | Custom software development in Tunisia"
+        cohort = self.candidates(
+            session, {"company_name": title, "source_url": "https://acme.test"},
+        )
+        html = """<script type='application/ld+json'>
+        {"@type":"Organization","name":"Acme"}</script>
+        <address>Tunis, Tunisia</address>"""
+        result = self.verify(
+            session, cohort,
+            fetcher=lambda _url: {"html": html, "http_status": 200},
+        )
+        self.assertEqual(result["accepted"], 1)
+        connection = open_registry(self.database)
+        try:
+            row = connection.execute(
+                "SELECT decision, evidence_json FROM website_verification_observations"
+            ).fetchone()
+            persisted = json.loads(row["evidence_json"])
+            company = connection.execute(
+                "SELECT canonical_name FROM companies"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        reconstructed = CandidateIdentity.from_dict(
+            persisted["candidate_identities"][0]
+        )
+        direct_evidence = extract_website_evidence(
+            html, source_url="https://acme.test",
+            candidate_identities=(reconstructed,),
+        )
+        direct = classify_website_verification(direct_evidence)
+        self.assertEqual(row["decision"], direct.decision.value)
+        self.assertEqual(company, "Acme")
+        self.assertRegex(
+            persisted["candidate_identities"][0]["provenance"],
+            r"^discovery_result_classifications/official-site-v1/[0-9a-f]{64}/title$",
+        )
+        self.assertEqual(
+            persisted["candidate_identities"],
+            [{
+                "authority": "EVIDENCE_ONLY",
+                "provenance": persisted["candidate_identities"][0]["provenance"],
+                "source": "SEARCH_RESULT_TITLE",
+                "value": title,
+            }],
+        )
+
+    def test_explicit_operator_identity_is_bound_and_conflict_rejects(self):
+        session = self.session("operator-conflict")
+        cohort = self.candidates(
+            session, {"company_name": "Acme", "source_url": "https://acme.test"},
+        )
+        operator_identities = {cohort[0][1]: "Acme"}
+        result = self.verify(
+            session, cohort, operator_identities=operator_identities,
+            fetcher=lambda _url: {
+                "html": """<script type='application/ld+json'>
+                {"@type":"Organization","name":"Different Holdings"}</script>
+                <address>Tunis, Tunisia</address>""",
+                "http_status": 200,
+            },
+        )
+        self.assertEqual(result["rejected"], 1)
+        connection = open_registry(self.database)
+        try:
+            run = connection.execute(
+                "SELECT configuration_json FROM website_verification_runs"
+            ).fetchone()
+            observation = connection.execute(
+                "SELECT reason_codes_json, evidence_json "
+                "FROM website_verification_observations"
+            ).fetchone()
+        finally:
+            connection.close()
+        configuration = json.loads(run["configuration_json"])
+        self.assertEqual(
+            configuration["operator_identities_sha256"],
+            website_verification_operator_identities_digest(operator_identities),
+        )
+        self.assertIn(
+            "EXPLICIT_OPERATOR_IDENTITY_CONFLICT",
+            json.loads(observation["reason_codes_json"]),
+        )
+        identities = json.loads(observation["evidence_json"])["candidate_identities"]
+        self.assertEqual(identities[1]["authority"], "AUTHORITATIVE")
 
     def test_unresolved_transport_failure_remains_review(self):
         session = self.session()

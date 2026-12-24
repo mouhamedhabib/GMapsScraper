@@ -10,7 +10,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from company_registry.normalization import payload_hash
+from company_registry.normalization import canonical_json, payload_hash
 from company_registry.storage import initialize_registry, migrate_registry, open_registry
 from company_registry.website_verification_evidence import (
     complete_website_verification_run,
@@ -19,6 +19,10 @@ from company_registry.website_verification_evidence import (
     website_verification_input_cohort_digest,
 )
 from utils.website_verification import (
+    CandidateIdentity,
+    CandidateIdentityAuthority,
+    CandidateIdentitySource,
+    IDENTITY_HANDOFF_POLICY_VERSION,
     WEBSITE_EVIDENCE_VERSION,
     WEBSITE_VERIFICATION_CLASSIFIER_VERSION,
     classify_website_verification,
@@ -69,7 +73,10 @@ class WebsiteVerificationPersistenceTests(TestCase):
         )
         self.connection.commit()
         self.candidates = ((0, RESULT_KEY),)
-        self.configuration = {"target_country": "Tunisia", "target_city": ""}
+        self.configuration = {
+            "target_country": "Tunisia", "target_city": "",
+            "identity_policy": IDENTITY_HANDOFF_POLICY_VERSION,
+        }
         self.configuration_hash = payload_hash(self.configuration)
         self.cohort_digest = website_verification_input_cohort_digest(
             "source-1", self.candidates,
@@ -112,9 +119,15 @@ class WebsiteVerificationPersistenceTests(TestCase):
     def evidence_and_classification(html="<title>Acme</title><address>Tunis, Tunisia</address>"):
         evidence = extract_website_evidence(
             html, source_url="https://acme.test/",
+            candidate_identities=(CandidateIdentity(
+                value="Acme",
+                source=CandidateIdentitySource.OPERATOR_PROVIDED,
+                provenance="offline-persistence-test",
+                authority=CandidateIdentityAuthority.AUTHORITATIVE,
+            ),),
         )
         return evidence, classify_website_verification(
-            evidence, expected_name="Acme", target_country="Tunisia",
+            evidence, target_country="Tunisia",
         )
 
     def record(self, evidence=None, classification=None, observed_at=STAMP):
@@ -226,6 +239,26 @@ class WebsiteVerificationPersistenceTests(TestCase):
                 "authorization_id", "approval_reference", "issued_at", "expires_at",
             })
         }))
+        for field, old_value in (
+            ("evidence_version", "website-evidence-v2"),
+            ("classifier_version", "website-verification-v2"),
+            ("policy_reference", "website-verification-provider-policy-v1"),
+        ):
+            with self.subTest(field=field):
+                original = document[field]
+                document[field] = old_value
+                path.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    WebsiteVerificationAuthorizationError, field,
+                ):
+                    validate_website_verification_authorization_document(
+                        path, verification_run_id="verify-1",
+                        source_discovery_run_id="source-1",
+                        configuration_hash=self.configuration_hash,
+                        input_cohort_digest=self.cohort_digest,
+                        maximum_candidates=1,
+                    )
+                document[field] = original
         document["maximum_candidates"] = 2
         path.write_text(json.dumps(document), encoding="utf-8")
         with self.assertRaisesRegex(WebsiteVerificationAuthorizationError, "maximum_candidates"):
@@ -291,3 +324,79 @@ class WebsiteVerificationPersistenceTests(TestCase):
                     compatible.execute("PRAGMA user_version").fetchone()[0], version,
                 )
                 compatible.close()
+
+    def test_historical_v2_observation_remains_readable_and_immutable(self):
+        historical_evidence = {
+            "evidence_version": "website-evidence-v2",
+            "source_url": "https://acme.test/",
+            "normalized_domain": "acme.test",
+            "http_status": 200,
+            "transport_error": "",
+            "identity": [], "organizations": [], "addresses": [], "branches": [],
+        }
+        evidence_hash = payload_hash(historical_evidence)
+        with self.connection:
+            self.connection.execute(
+                """INSERT INTO website_verification_runs
+                   (verification_run_id, source_discovery_run_id, provider,
+                    operation, status, configuration_json, configuration_hash,
+                    input_cohort_digest, maximum_candidates, evidence_version,
+                    classifier_version, authorization_id,
+                    authorization_document_hash, authorization_scope_hash,
+                    approval_reference, policy_reference,
+                    authorization_issued_at, authorization_expires_at,
+                    started_at, created_at, updated_at)
+                   VALUES ('historical-v2', 'source-1', 'OFFICIAL_WEBSITE',
+                    'WEBSITE_VERIFICATION', 'RUNNING', '{}', ?, ?, 1,
+                    'website-evidence-v2', 'website-verification-v2',
+                    'historical-auth', ?, ?, 'historical-offline',
+                    'website-verification-provider-policy-v1', ?, ?, ?, ?, ?)""",
+                (
+                    payload_hash({}), self.cohort_digest, "1" * 64, "2" * 64,
+                    STAMP, "2026-12-24T12:00:00+00:00", STAMP, STAMP, STAMP,
+                ),
+            )
+            self.connection.execute(
+                """INSERT INTO website_verification_candidates
+                   (verification_run_id, source_discovery_run_id, query_index,
+                    result_key, created_at)
+                   VALUES ('historical-v2', 'source-1', 0, ?, ?)""",
+                (RESULT_KEY, STAMP),
+            )
+            self.connection.execute(
+                """INSERT INTO website_verification_observations
+                   (observation_id, verification_run_id, source_discovery_run_id,
+                    query_index, result_key, source_url, normalized_domain,
+                    evidence_version, classifier_version, decision,
+                    reason_codes_json, evidence_json, evidence_hash,
+                    observation_hash, observed_at, created_at)
+                   VALUES ('historical-observation-v2', 'historical-v2',
+                    'source-1', 0, ?, 'https://acme.test/', 'acme.test',
+                    'website-evidence-v2', 'website-verification-v2', 'REVIEW',
+                    '["INSUFFICIENT_IDENTITY_EVIDENCE"]', ?, ?, ?, ?, ?)""",
+                (
+                    RESULT_KEY, canonical_json(historical_evidence), evidence_hash,
+                    "3" * 64, STAMP, STAMP,
+                ),
+            )
+            complete_website_verification_run(
+                self.connection, "historical-v2", status="SUCCESS", finished_at=STAMP,
+            )
+        row = self.connection.execute(
+            "SELECT evidence_version, classifier_version, evidence_json "
+            "FROM website_verification_observations "
+            "WHERE observation_id='historical-observation-v2'"
+        ).fetchone()
+        self.assertEqual(
+            (row["evidence_version"], row["classifier_version"]),
+            ("website-evidence-v2", "website-verification-v2"),
+        )
+        self.assertNotIn("candidate_identities", json.loads(row["evidence_json"]))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
+            self.connection.execute(
+                "UPDATE website_verification_observations SET decision='ACCEPT' "
+                "WHERE observation_id='historical-observation-v2'"
+            )
+    CandidateIdentity,
+    CandidateIdentityAuthority,
+    CandidateIdentitySource,

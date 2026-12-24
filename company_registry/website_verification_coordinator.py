@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Mapping
 from urllib.request import Request, urlopen
@@ -17,8 +18,12 @@ from company_registry.website_verification_evidence import (
     website_verification_input_cohort_digest,
 )
 from utils.website_verification import (
+    IDENTITY_HANDOFF_POLICY_VERSION,
     WEBSITE_EVIDENCE_VERSION,
     WEBSITE_VERIFICATION_CLASSIFIER_VERSION,
+    CandidateIdentity,
+    CandidateIdentityAuthority,
+    CandidateIdentitySource,
     WebsiteVerificationDecision,
     classify_website_verification,
     extract_website_evidence,
@@ -80,13 +85,27 @@ def _set_result_outcome(session, candidate, outcome: str, reasons=()) -> None:
         connection.close()
 
 
-def _eligible_candidates(database: Path, run_id: str) -> tuple[dict, ...]:
+def website_verification_operator_identities_digest(
+    values: Mapping[str, str] | None,
+) -> str:
+    return payload_hash({
+        str(result_key): " ".join(str(value).split())
+        for result_key, value in sorted((values or {}).items())
+    })
+
+
+def _eligible_candidates(
+    database: Path,
+    run_id: str,
+    operator_identities: Mapping[str, str] | None = None,
+) -> tuple[dict, ...]:
     connection = open_registry(database)
     try:
         if connection.execute("PRAGMA user_version").fetchone()[0] < 11:
             raise RuntimeError("website verification coordination requires schema v11")
         rows = connection.execute(
-            """SELECT c.query_index, c.result_key, c.evidence_json, q.query_text
+            """SELECT c.query_index, c.result_key, c.classifier_version,
+                       c.evidence_hash, c.evidence_json, q.query_text
                  FROM discovery_result_classifications AS c
                  JOIN discovery_run_queries AS q
                    ON q.run_id=c.run_id AND q.query_index=c.query_index
@@ -95,15 +114,42 @@ def _eligible_candidates(database: Path, run_id: str) -> tuple[dict, ...]:
             (run_id,),
         ).fetchall()
         result = []
+        remaining_operator_identities = dict(operator_identities or {})
         for row in rows:
             evidence = json.loads(row["evidence_json"])
+            title = str(evidence.get("title") or "")
+            candidate_identities = ()
+            if title:
+                candidate_identities = (CandidateIdentity(
+                    value=title,
+                    source=CandidateIdentitySource.SEARCH_RESULT_TITLE,
+                    provenance=(
+                        "discovery_result_classifications/"
+                        f"{row['classifier_version']}/{row['evidence_hash']}/title"
+                    ),
+                    authority=CandidateIdentityAuthority.EVIDENCE_ONLY,
+                ),)
+            operator_value = remaining_operator_identities.pop(
+                str(row["result_key"]), None,
+            )
+            if operator_value is not None:
+                candidate_identities += (CandidateIdentity(
+                    value=operator_value,
+                    source=CandidateIdentitySource.OPERATOR_PROVIDED,
+                    provenance=f"operator-provided/{row['result_key']}",
+                    authority=CandidateIdentityAuthority.AUTHORITATIVE,
+                ),)
             result.append({
                 "query_index": int(row["query_index"]),
                 "result_key": str(row["result_key"]),
                 "query_text": str(row["query_text"]),
-                "name": str(evidence.get("title") or ""),
+                "candidate_identities": candidate_identities,
                 "source_url": str(evidence.get("resolved_url") or ""),
             })
+        if remaining_operator_identities:
+            raise ValueError(
+                "operator identities contain result keys outside the eligible cohort"
+            )
         return tuple(result)
     finally:
         connection.close()
@@ -124,6 +170,7 @@ def inspect_website_verification_cohort(
     maximum_candidates: int,
     target_country: str = "Tunisia",
     target_city: str = "",
+    operator_identities: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Read the exact frozen staged cohort and authorization scope."""
     if not verification_run_id.strip():
@@ -173,7 +220,9 @@ def inspect_website_verification_cohort(
     finally:
         connection.close()
 
-    candidates = _eligible_candidates(database, source_discovery_run_id)
+    candidates = _eligible_candidates(
+        database, source_discovery_run_id, operator_identities,
+    )
     if len(candidates) > maximum_candidates:
         raise RuntimeError("eligible website verification cohort exceeds bounded limit")
     cohort = tuple(
@@ -183,6 +232,10 @@ def inspect_website_verification_cohort(
         "target_country": str(target_country).strip(),
         "target_city": str(target_city).strip(),
         "maximum_candidates": maximum_candidates,
+        "identity_policy": IDENTITY_HANDOFF_POLICY_VERSION,
+        "operator_identities_sha256": website_verification_operator_identities_digest(
+            operator_identities
+        ),
     }
     return {
         "verification_run_id": verification_run_id,
@@ -196,7 +249,12 @@ def inspect_website_verification_cohort(
         "evidence_version": WEBSITE_EVIDENCE_VERSION,
         "classifier_version": WEBSITE_VERIFICATION_CLASSIFIER_VERSION,
         "candidate_count": len(candidates),
-        "candidates": candidates,
+        "candidates": tuple({
+            **item,
+            "candidate_identities": tuple(
+                asdict(identity) for identity in item["candidate_identities"]
+            ),
+        } for item in candidates),
     }
 
 
@@ -209,9 +267,12 @@ def verify_search_candidates(
     fetcher: WebsiteFetcher,
     target_country: str = "Tunisia",
     target_city: str = "",
+    operator_identities: Mapping[str, str] | None = None,
 ) -> dict[str, int]:
     """Verify the exact cohort and resolve only identity/geography ACCEPTs."""
-    candidates = _eligible_candidates(session.database, session.run_id)
+    candidates = _eligible_candidates(
+        session.database, session.run_id, operator_identities,
+    )
     if not candidates:
         return {"accepted": 0, "review": 0, "rejected": 0}
     if maximum_candidates < 1 or len(candidates) > maximum_candidates:
@@ -221,6 +282,10 @@ def verify_search_candidates(
         "target_country": str(target_country).strip(),
         "target_city": str(target_city).strip(),
         "maximum_candidates": maximum_candidates,
+        "identity_policy": IDENTITY_HANDOFF_POLICY_VERSION,
+        "operator_identities_sha256": website_verification_operator_identities_digest(
+            operator_identities
+        ),
     }
     configuration_hash = payload_hash(configuration)
     cohort_digest = website_verification_input_cohort_digest(session.run_id, cohort)
@@ -260,9 +325,10 @@ def verify_search_candidates(
                 str(retrieved.get("html") or ""), source_url=candidate["source_url"],
                 http_status=retrieved.get("http_status", 200),
                 transport_error=str(retrieved.get("transport_error") or ""),
+                candidate_identities=candidate["candidate_identities"],
             )
             classification = classify_website_verification(
-                evidence, expected_name=candidate["name"],
+                evidence,
                 target_country=configuration["target_country"],
                 target_city=configuration["target_city"],
             )
@@ -282,7 +348,7 @@ def verify_search_candidates(
 
             if classification.decision is WebsiteVerificationDecision.ACCEPT:
                 observation_payload = {
-                    "company_name": candidate["name"],
+                    "company_name": classification.matched_identity,
                     "source_url": candidate["source_url"],
                     "address": classification.matched_geography,
                     "verification_run_id": verification_run_id,

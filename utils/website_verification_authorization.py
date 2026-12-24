@@ -16,7 +16,7 @@ from utils.website_verification import (
 
 
 AUTHORIZATION_FORMAT_VERSION = "website-verification-authorization-v1"
-SUPPORTED_POLICY_REFERENCE = "website-verification-provider-policy-v1"
+SUPPORTED_POLICY_REFERENCE = "website-verification-provider-policy-v2"
 OFFICIAL_WEBSITE_PROVIDER = "OFFICIAL_WEBSITE"
 WEBSITE_VERIFICATION_OPERATION = "WEBSITE_VERIFICATION"
 

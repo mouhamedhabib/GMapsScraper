@@ -20,9 +20,10 @@
 | 16 | GS02-IMP-11 guarded release, backup, and shared release lock | Complete | Maps/Search wrappers serialize by registry; Search preflight, verified backups, and publication checks pass offline regressions |
 | 17 | GS02-IMP-12 schema-v10 contact evidence and adapters | Complete | Authorized enrichment runs and immutable registry-linked contact observations pass offline regressions without changing discovery or Maps contracts |
 | 18 | GS02-IMP-13 explicit contact/combined exports and WV-03 final offline acceptance | Complete offline; OFFLINE GO | Explicit enrichment-run selection and the full 1,070-test Search/Website Verification regression pass with Maps and schema-v8-v10 compatibility preserved |
-| 19 | Independent Search acceptance/canary | PRODUCTION NO-GO; pending separate approval | A separate provider-authorized guarded live canary is approved and succeeds with verified backups and publication |
-| 20 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
-| 21 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
+| 19 | MI-03 provenance-aware identity handoff | Complete offline; full suite pass | V3 typed identity provenance and conservative corroboration replace raw-title authority without schema or resolver changes |
+| 20 | Independent Search acceptance/canary | PRODUCTION NO-GO; pending separate approval | A new isolated provider-authorized guarded live canary is approved and succeeds with verified backups and publication |
+| 21 | ADR-01 Phase II / Option C hybrid design | Gated; not started | Search acceptance passed and a separate hybrid design task approved |
+| 22 | Hybrid campaign implementation | Unapproved | Shared campaign budget and combined exports implemented without coupling source failures |
 
 Google Maps remains the stabilized production baseline while Search is
 investigated. Batch 03 Maps operation is a separate operator workflow with its

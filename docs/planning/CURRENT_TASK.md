@@ -2,6 +2,54 @@
 
 ## Status
 
+MI-03 Provenance-Aware Identity Handoff Remediation completed offline on
+2026-12-24 with **FULL OFFLINE PASS**. The confirmed MI-02 defect was present:
+the shared Website Verification coordinator reconstructed the raw Google Search
+title as `name`, supplied it as the classifier's authoritative expected name,
+and passed it to the shared resolver after acceptance.
+
+The exact policy and decision matrix were frozen before implementation in
+[`MI-03_IDENTITY_HANDOFF_DESIGN.md`](MI-03_IDENTITY_HANDOFF_DESIGN.md). The
+shared boundary now uses a typed candidate identity carrying value, source,
+provenance, and authority. Search titles remain `EVIDENCE_ONLY`; optional
+operator identities are `AUTHORITATIVE`, are selected by exact durable result
+key, and their normalized mapping digest is part of the authorized verification
+configuration. Unknown keys fail closed.
+
+`website-evidence-v3`, `website-verification-v3`,
+`provenance-aware-identity-v1`, and provider policy v2 require deterministic
+corroboration across first-party identity, a bounded branded Search-title or
+explicit operator identity, and the candidate domain brand. Domain match alone
+cannot accept, and first-party identity cannot validate itself. Multiple
+incompatible structured organizations, missing evidence, and inconsistent but
+non-conclusive signals route to `REVIEW`. An explicit operator conflict or an
+established Search-title/domain brand conflicting with structured first-party
+identity remains `REJECT`. Geography rules are unchanged. Accepted observations
+send the matched first-party identity—not the Search title—to the unchanged
+shared resolver.
+
+Typed candidate identities, their durable classification provenance, applied
+rule/reason codes, and decisions are covered by the existing immutable evidence
+hash and append-only observation mechanism. No schema migration was necessary.
+Historical V2 observations, completed runs, and manifests remain unchanged and
+readable; new exact authorizations reject V2 evidence, classifier, or policy
+versions.
+
+The final full offline command passed **1,088 tests in 365.924 seconds**,
+including identity, coordinator, manual import, automated Search, resolver,
+deduplication, budget, publication, schema, and Maps regressions:
+
+```bash
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+```
+
+No live request, browser launch, protected registry access, production
+migration/mutation, historical observation change, canary artifact change,
+dependency change, commit, or push occurred. MI-03 is ready for a separately
+approved, new isolated real-HTML canary to measure this conservative policy,
+but that canary was not started. Production Search acceptance remains
+**NO-GO**.
+
 MI-01 Manual Search Import completed offline on 2026-12-24 with **FOCUSED
 OFFLINE PASS**. No equivalent supported saved-HTML path existed: the organic
 extractor was reusable, but the only authoritative company-Search entry points

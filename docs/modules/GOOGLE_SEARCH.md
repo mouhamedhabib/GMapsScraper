@@ -46,6 +46,14 @@ GS02-IMP-13 adds explicit manifest-last contact export, versioned combined
 export selection, the end-to-end independent offline acceptance scenario, and
 current operator documentation.
 
+MI-03 repairs the shared Website Verification identity handoff used by both
+automated Search and manual saved-HTML import. Raw Search titles are now typed,
+provenance-bearing non-authoritative evidence. V3 verification accepts only
+when bounded title or exact operator identity, first-party page identity, and
+domain brand corroborate; ambiguity routes to review and established conflicts
+still reject. The unchanged resolver receives the matched first-party identity.
+See the exact [MI-03 decision matrix](../planning/MI-03_IDENTITY_HANDOFF_DESIGN.md).
+
 ## Confirmed implementation surface
 
 Targeted source inspection confirms:
@@ -195,10 +203,16 @@ provider authorization. A live driver handshake remains unperformed.
   explicit successful enrichment-run IDs, reject source mismatch, and never
   select an unscoped latest value. Omission preserves the unified v1 contract.
 - Official-site precision and current live Google behavior remain unmeasured;
-  no live corpus was used. Only explicit title/domain brand evidence is accepted,
-  with ambiguous plausible sites routed to review.
-- GS02-IMP-00 through GS02-IMP-13 are complete offline. The Search-wide suite
-  passes 101 tests and the full offline suite passes 1,044 tests. Independent
+  no live corpus was used. Website Verification V3 requires provenance-aware
+  candidate identity plus independent first-party and domain corroboration;
+  domain-only, self-validating page identity, lookalike domains, and ambiguous
+  identities cannot reach `ACCEPT`.
+- Historical Website Verification V2 runs and observations remain readable and
+  immutable. New runs require V3 evidence/classifier versions, the
+  `provenance-aware-identity-v1` configuration, and provider policy v2; exact
+  incompatible authorization is rejected before fetching.
+- GS02-IMP-00 through GS02-IMP-13 and MI-03 are complete offline. The latest
+  full offline suite passes 1,088 tests. Independent
   production acceptance remains NO-GO pending a separately approved successful
   live canary; no live request, production operation, or hybrid work is
   approved.
@@ -230,6 +244,8 @@ provider authorization. A live driver handshake remains unperformed.
   (current findings, evidence, and recommendation)
 - [`../planning/GS-02_REMEDIATION_DESIGN.md`](../planning/GS-02_REMEDIATION_DESIGN.md)
   (target architecture and stable task sequence)
+- [`../planning/MI-03_IDENTITY_HANDOFF_DESIGN.md`](../planning/MI-03_IDENTITY_HANDOFF_DESIGN.md)
+  (provenance-aware identity policy and exact decision matrix)
 - [`../../company_registry/PHASE_3C2.md`](../../company_registry/PHASE_3C2.md)
   (historical evidence)
 - [`../planning/CURRENT_TASK.md`](../planning/CURRENT_TASK.md)
