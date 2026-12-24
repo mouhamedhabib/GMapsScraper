@@ -6,7 +6,9 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import Mock, patch
 
 from company_registry.normalization import payload_hash
 from company_registry.query_observability import (
@@ -14,9 +16,19 @@ from company_registry.query_observability import (
 )
 from company_registry.search_authoritative import AuthoritativeSearchSession
 from company_registry.storage import initialize_registry, open_registry
-from company_registry.website_verification_coordinator import verify_search_candidates
+from company_registry.website_verification_coordinator import (
+    inspect_website_verification_cohort,
+    verify_search_candidates,
+)
 from company_registry.website_verification_evidence import website_verification_input_cohort_digest
+from tests.search_authorization_support import write_search_authorization
 from utils.official_site_classifier import classify_official_site
+from utils.provider_authorization import validate_provider_authorization_document
+from utils.google_search_discovery import run_search_discovery
+from utils.search_run_config import (
+    WEBSITE_VERIFICATION_POLICY_REQUIRED,
+    build_search_run_configuration,
+)
 from utils.website_verification import WEBSITE_EVIDENCE_VERSION, WEBSITE_VERIFICATION_CLASSIFIER_VERSION
 from utils.website_verification_authorization import AUTHORIZATION_FORMAT_VERSION, SUPPORTED_POLICY_REFERENCE
 
@@ -33,6 +45,45 @@ class WebsiteVerificationCoordinatorTests(TestCase):
         return AuthoritativeSearchSession(
             self.database, self.root / "exports", run_id=run_id,
             run_configuration_hash="a" * 64, queries=("software Tunis",),
+            new_company_limit=limit,
+        )
+
+    def authorized_session(self, run_id="verified-search", limit=5):
+        query_file = self.root / f"{run_id}-queries.txt"
+        query_file.write_text("software Tunis\n", encoding="utf-8")
+        configuration = build_search_run_configuration(
+            query_file,
+            discovery_mode="authoritative-canary",
+            new_company_limit=limit,
+            query_delay_seconds=0,
+            result_timeout_seconds=15,
+            windowed=False,
+            incremental=False,
+            rebuild=False,
+            website_verification_policy=WEBSITE_VERIFICATION_POLICY_REQUIRED,
+        )
+        authorization_path = write_search_authorization(
+            self.root,
+            query_file=query_file,
+            run_id=run_id,
+            limit=limit,
+            delay=0,
+            website_verification_policy=WEBSITE_VERIFICATION_POLICY_REQUIRED,
+        )
+        authorization = validate_provider_authorization_document(
+            authorization_path,
+            configuration=configuration,
+            run_id=run_id,
+            event_type="START",
+        )
+        return AuthoritativeSearchSession(
+            self.database,
+            self.root / "exports",
+            run_id=run_id,
+            run_configuration_hash=configuration.configuration_sha256,
+            run_configuration=configuration.canonical_payload,
+            provider_authorization=authorization,
+            queries=configuration.query_plan.queries,
             new_company_limit=limit,
         )
 
@@ -170,3 +221,136 @@ class WebsiteVerificationCoordinatorTests(TestCase):
         self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM website_verification_observations"), 2)
         self.assertEqual(session.budget_snapshot().committed_new, 1)
+
+    def test_new_required_policy_run_publishes_after_successful_verification(self):
+        session = self.authorized_session()
+        session.start_query(0)
+        cohort = self.candidates(
+            session,
+            {"company_name": "Acme", "source_url": "https://acme.test"},
+        )
+        self.verify(session, cohort)
+        session.finish_query(0, "COMPLETED")
+
+        publication = session.complete()
+
+        self.assertTrue(publication["manifest"].is_file())
+        self.assertEqual(publication["rows"], 1)
+
+    def test_staged_discovery_inspection_and_authorized_continuation(self):
+        run_id = "staged-search"
+        query_file = self.root / "staged-queries.txt"
+        query_file.write_text("software Tunis\n", encoding="utf-8")
+        common = {
+            "discovery_mode": "authoritative-canary",
+            "registry_database": self.database,
+            "authoritative_export_directory": self.root / "staged-exports",
+            "query_file": query_file,
+            "output_path": self.root / "unused.csv",
+            "limit": 5,
+            "delay": 0,
+        }
+        start_authorization = write_search_authorization(
+            self.root, query_file=query_file, run_id=run_id, limit=5, delay=0,
+            website_verification_policy=WEBSITE_VERIFICATION_POLICY_REQUIRED,
+        )
+
+        class Driver:
+            def quit(self):
+                pass
+
+        with patch(
+            "utils.google_search_discovery.search_query",
+            return_value=([{
+                "company_name": "Acme",
+                "source_url": "https://acme.test/about",
+                "source_query": "software Tunis",
+            }], ""),
+        ) as search:
+            staged = run_search_discovery(
+                **common,
+                registry_run_id=run_id,
+                provider_authorization_document=start_authorization,
+                pause_before_website_verification=True,
+                driver_factory=lambda windowed=False: Driver(),
+            )
+        self.assertTrue(staged["awaiting_website_verification"])
+        self.assertEqual(search.call_count, 1)
+        connection = open_registry(self.database)
+        try:
+            run = connection.execute(
+                "SELECT status, lease_owner FROM discovery_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            self.assertEqual((run["status"], run["lease_owner"]), ("INTERRUPTED", None))
+        finally:
+            connection.close()
+
+        scope = inspect_website_verification_cohort(
+            self.database, run_id, verification_run_id="wv-staged",
+            maximum_candidates=5,
+        )
+        self.assertEqual(scope["candidate_count"], 1)
+        cohort = tuple(
+            (item["query_index"], item["result_key"])
+            for item in scope["candidates"]
+        )
+        website_authorization = self.authorization(
+            SimpleNamespace(run_id=run_id), cohort, maximum=5,
+            verification_run_id="wv-staged",
+        )
+        resume_authorization = write_search_authorization(
+            self.root, query_file=query_file, run_id=run_id, event_type="RESUME",
+            limit=5, delay=0,
+            website_verification_policy=WEBSITE_VERIFICATION_POLICY_REQUIRED,
+        )
+        no_browser = Mock(side_effect=AssertionError("completed discovery must not repeat"))
+        with patch(
+            "utils.google_search_discovery.search_query",
+            side_effect=AssertionError("completed query must not repeat"),
+        ):
+            completed = run_search_discovery(
+                **common,
+                registry_resume_run_id=run_id,
+                provider_authorization_document=resume_authorization,
+                website_verification_run_id="wv-staged",
+                website_verification_authorization_document=website_authorization,
+                website_verification_max_candidates=5,
+                website_verification_fetcher=self.accepted,
+                driver_factory=no_browser,
+            )
+        no_browser.assert_not_called()
+        self.assertEqual(completed["run_outcome"].status.value, "SUCCESS")
+        self.assertTrue(completed["authoritative_export"]["manifest"].is_file())
+        self.assertEqual(self.scalar("SELECT count(*) FROM companies"), 1)
+
+    def test_staged_empty_cohort_finishes_without_verification_authorization(self):
+        run_id = "staged-empty"
+        query_file = self.root / "empty-queries.txt"
+        query_file.write_text("software Tunis\n", encoding="utf-8")
+        authorization = write_search_authorization(
+            self.root, query_file=query_file, run_id=run_id, limit=5, delay=0,
+            website_verification_policy=WEBSITE_VERIFICATION_POLICY_REQUIRED,
+        )
+
+        class Driver:
+            def quit(self):
+                pass
+
+        with patch("utils.google_search_discovery.search_query", return_value=([], "")):
+            result = run_search_discovery(
+                discovery_mode="authoritative-canary",
+                registry_database=self.database,
+                registry_run_id=run_id,
+                provider_authorization_document=authorization,
+                authoritative_export_directory=self.root / "empty-exports",
+                query_file=query_file,
+                output_path=self.root / "unused-empty.csv",
+                limit=5,
+                delay=0,
+                pause_before_website_verification=True,
+                driver_factory=lambda windowed=False: Driver(),
+            )
+        self.assertEqual(result["run_outcome"].status.value, "SUCCESS")
+        self.assertEqual(result["website_verification"]["accepted"], 0)
+        self.assertTrue(result["authoritative_export"]["manifest"].is_file())

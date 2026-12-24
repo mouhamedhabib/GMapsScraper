@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from argparse import ArgumentParser, Namespace
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -15,6 +16,9 @@ from company_registry.production_lock import (
 )
 from company_registry.search_authoritative import validate_search_authoritative_paths
 from company_registry.search_exports import verify_search_run_publication
+from company_registry.website_verification_coordinator import (
+    inspect_website_verification_cohort,
+)
 from local_release import (
     create_verified_backup,
     validate_registry_path,
@@ -27,7 +31,10 @@ from utils.search_browser import (
     SearchBrowserConfig,
     preflight_search_browser,
 )
-from utils.search_run_config import build_search_run_configuration
+from utils.search_run_config import (
+    WEBSITE_VERIFICATION_POLICY_REQUIRED,
+    build_search_run_configuration,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -68,6 +75,7 @@ def build_search_command(
     website_verification_max_candidates: int | None = None,
     website_verification_target_country: str = "Tunisia",
     website_verification_target_city: str = "",
+    pause_before_website_verification: bool = False,
 ) -> list[str]:
     """Construct the fixed independent authoritative Search command."""
     if max_new < 0:
@@ -137,6 +145,8 @@ def build_search_command(
             "--website-verification-target-country", website_verification_target_country,
             "--website-verification-target-city", website_verification_target_city,
         ])
+    if pause_before_website_verification:
+        command.append("--pause-before-website-verification")
     return command
 
 
@@ -151,7 +161,7 @@ def _read_run(registry: Path, run_id: str):
             "SELECT * FROM discovery_run_metadata WHERE run_id=?", (run_id,),
         ).fetchone()
         queries = connection.execute(
-            "SELECT query_index, query_text FROM discovery_run_queries "
+            "SELECT query_index, query_text, query_status FROM discovery_run_queries "
             "WHERE run_id=? ORDER BY query_index",
             (run_id,),
         ).fetchall()
@@ -205,6 +215,18 @@ def _run_status(registry: Path, run_id: str) -> str | None:
     return None if run is None else str(run["status"])
 
 
+def inspect_search_release(args: Namespace) -> dict[str, object]:
+    """Inspect one frozen staged cohort without acquiring a lock or writing."""
+    return inspect_website_verification_cohort(
+        _resolved(args.registry_path),
+        args.run_id,
+        verification_run_id=args.website_verification_run_id,
+        maximum_candidates=args.website_verification_max_candidates,
+        target_country=args.website_verification_target_country,
+        target_city=args.website_verification_target_city,
+    )
+
+
 def execute_search_release(
     args: Namespace,
     *,
@@ -219,11 +241,69 @@ def execute_search_release(
     query_file = _resolved(args.query_file)
     authorization_path = _resolved(args.provider_authorization)
     export_directory = _resolved(args.export_directory)
-    resume = args.command == "resume"
+    resume = args.command in {"resume", "continue"}
+    staged_discovery = args.command == "discover"
+    website_verification_run_id = getattr(
+        args, "website_verification_run_id", None,
+    )
+    website_verification_authorization = getattr(
+        args, "website_verification_authorization", None,
+    )
+    website_verification_max_candidates = getattr(
+        args, "website_verification_max_candidates", None,
+    )
+    website_verification_target_country = getattr(
+        args, "website_verification_target_country", "Tunisia",
+    )
+    website_verification_target_city = getattr(
+        args, "website_verification_target_city", "",
+    )
     try:
         validate_search_authoritative_paths(
             registry, export_directory, mode="authoritative",
         )
+        schema_version = verify_sqlite_backup(registry)["schema_version"]
+        website_verification_policy = None
+        if resume:
+            _run, persisted_metadata, _queries = _read_run(registry, args.run_id)
+            if persisted_metadata is not None:
+                persisted_configuration = json.loads(
+                    persisted_metadata["configuration_json"]
+                )
+                website_verification_policy = persisted_configuration.get(
+                    "website_verification_policy"
+                )
+        elif schema_version >= 11:
+            website_verification_policy = WEBSITE_VERIFICATION_POLICY_REQUIRED
+        if staged_discovery and website_verification_policy != WEBSITE_VERIFICATION_POLICY_REQUIRED:
+            raise SearchReleaseError("staged discovery requires a schema-v11 registry")
+        if args.command == "continue" and website_verification_policy != WEBSITE_VERIFICATION_POLICY_REQUIRED:
+            raise SearchReleaseError(
+                "website verification continuation requires a staged schema-v11 run"
+            )
+        if website_verification_policy == WEBSITE_VERIFICATION_POLICY_REQUIRED:
+            if staged_discovery:
+                if any((
+                    website_verification_run_id,
+                    website_verification_authorization,
+                    website_verification_max_candidates,
+                )):
+                    raise SearchReleaseError(
+                        "staged discovery must not include website verification authorization"
+                    )
+            else:
+                if not all((
+                    website_verification_run_id,
+                    website_verification_authorization,
+                    website_verification_max_candidates,
+                )):
+                    raise SearchReleaseError(
+                        "website-verification policy requires exact verification scope"
+                    )
+                if not _resolved(website_verification_authorization).is_file():
+                    raise SearchReleaseError(
+                        "website verification authorization document is missing"
+                    )
         configuration = build_search_run_configuration(
             query_file,
             discovery_mode="authoritative",
@@ -236,6 +316,7 @@ def execute_search_release(
             windowed=args.windowed,
             incremental=args.incremental,
             rebuild=args.rebuild,
+            website_verification_policy=website_verification_policy,
         )
         expected_classifier = None
         if resume:
@@ -273,11 +354,12 @@ def execute_search_release(
         search_profile=args.search_profile,
         incremental=args.incremental,
         rebuild=args.rebuild,
-        website_verification_run_id=args.website_verification_run_id,
-        website_verification_authorization=args.website_verification_authorization,
-        website_verification_max_candidates=args.website_verification_max_candidates,
-        website_verification_target_country=args.website_verification_target_country,
-        website_verification_target_city=args.website_verification_target_city,
+        website_verification_run_id=website_verification_run_id,
+        website_verification_authorization=website_verification_authorization,
+        website_verification_max_candidates=website_verification_max_candidates,
+        website_verification_target_country=website_verification_target_country,
+        website_verification_target_city=website_verification_target_city,
+        pause_before_website_verification=staged_discovery,
     )
     try:
         with production_release_lock(
@@ -289,20 +371,6 @@ def execute_search_release(
                 resume=resume,
                 configuration=configuration,
             )
-            schema_version = verify_sqlite_backup(registry)["schema_version"]
-            if schema_version >= 11:
-                if not all((
-                    args.website_verification_run_id,
-                    args.website_verification_authorization,
-                    args.website_verification_max_candidates,
-                )):
-                    raise SearchReleaseError(
-                        "schema-v11 release requires exact website verification scope"
-                    )
-                if not _resolved(args.website_verification_authorization).is_file():
-                    raise SearchReleaseError(
-                        "website verification authorization document is missing"
-                    )
             try:
                 readiness = (browser_preflight or preflight_search_browser)(
                     SearchBrowserConfig(
@@ -326,15 +394,33 @@ def execute_search_release(
                     f"verified pre-run backup: {pre_backup['path']}"
                 )
             status = _run_status(registry, args.run_id)
-            if status != "SUCCESS":
+            expected_statuses = {"INTERRUPTED", "SUCCESS"} if staged_discovery else {"SUCCESS"}
+            if status not in expected_statuses:
                 raise SearchReleaseError(
                     f"Search run {args.run_id} ended with status "
-                    f"{status or 'MISSING'}, not SUCCESS; verified pre-run backup: "
+                    f"{status or 'MISSING'}, not "
+                    f"{'INTERRUPTED/SUCCESS' if staged_discovery else 'SUCCESS'}; "
+                    "verified pre-run backup: "
                     f"{pre_backup['path']}"
                 )
-            publication = verify_search_run_publication(
-                registry, args.run_id, export_directory,
-            )
+            publication = None
+            if status == "SUCCESS":
+                publication = verify_search_run_publication(
+                    registry, args.run_id, export_directory,
+                )
+            elif staged_discovery:
+                run, _metadata, queries = _read_run(registry, args.run_id)
+                if (
+                    run["lease_owner"] is not None
+                    or run["lease_expires_at"] is not None
+                    or any(
+                        query["query_status"] not in {"COMPLETED", "NO_RESULTS"}
+                        for query in queries
+                    )
+                ):
+                    raise SearchReleaseError(
+                        "staged discovery did not freeze a resumable cohort safely"
+                    )
             post_backup = create_verified_backup(
                 registry, args.backup_directory, label=f"post-search-{args.run_id}",
             )
@@ -358,7 +444,7 @@ def execute_search_release(
 def build_parser() -> ArgumentParser:
     parser = ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "resume"):
+    for name in ("run", "resume", "discover", "continue"):
         operation = subparsers.add_parser(name)
         operation.add_argument("--query-file", required=True)
         operation.add_argument("--max-new", required=True, type=int)
@@ -383,15 +469,28 @@ def build_parser() -> ArgumentParser:
         operation.add_argument("--website-verification-max-candidates", type=int)
         operation.add_argument("--website-verification-target-country", default="Tunisia")
         operation.add_argument("--website-verification-target-city", default="")
+    inspection = subparsers.add_parser("inspect")
+    inspection.add_argument("--registry-path", required=True)
+    inspection.add_argument("--run-id", required=True)
+    inspection.add_argument("--website-verification-run-id", required=True)
+    inspection.add_argument("--website-verification-max-candidates", required=True, type=int)
+    inspection.add_argument("--website-verification-target-country", default="Tunisia")
+    inspection.add_argument("--website-verification-target-city", default="")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "inspect":
+            print(json.dumps(inspect_search_release(args), indent=2, sort_keys=True))
+            return 0
         result = execute_search_release(args)
         print(f"Search run status: {result['status']}")
-        print(f"Search manifest: {result['publication']['manifest']}")
+        if result["publication"] is not None:
+            print(f"Search manifest: {result['publication']['manifest']}")
+        else:
+            print("Search discovery is frozen pending website verification authorization.")
         print(f"Post-run backup: {result['post_backup']['path']}")
         return 0
     except (SearchReleaseError, OSError, sqlite3.Error, ValueError) as error:

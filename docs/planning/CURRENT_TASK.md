@@ -2,32 +2,102 @@
 
 ## Status
 
-WV-02.2 received one bounded offline implementation pass on 2026-12-23.
-Schema-v11 authoritative Search now defers initial `ACCEPT` and `REVIEW`
-candidates to an exact, separately authorized website-verification cohort;
-initial `REJECT` candidates remain ineligible. The new coordinator validates
-the cohort and candidate ceiling before fetching, persists v11 evidence,
-promotes only website-verification `ACCEPT` results through the existing
-resolver and durable global/per-query budgets, and leaves inconclusive results
-as `REVIEW`. Verified geography is supplied to branch-aware resolution, Search
-publication binds the successful verification run, and guarded release carries
-the exact verification run, authorization, target geography, and candidate
-limit. Schema v8-v10 and Maps paths are unchanged.
+WV-FIX-06 Operational Authorization Lifecycle completed offline on 2026-12-24.
+The confirmed blocker was real: fresh schema-v11 release preflight required the
+website-verification authorization document before discovery, but the exact
+candidate cohort digest did not exist until discovery finished. No supported
+staged operator interface existed.
 
-Validation checkpoint: the directly affected mocked/disposable integration
-suite was run once (`tests.test_website_verification_coordinator`, 5 tests).
-Authorization failure and unresolved `REVIEW` passed; three tests exposed a
-lowercase-to-registry outcome mapping defect. That mapping was corrected after
-the run, but the suite was not rerun because WV-02.2 authorized only one test
-run. No live request, browser launch, protected registry mutation, migration,
-dependency change, commit, or push occurred.
+Fresh schema-v11 Search releases now support an explicit guarded sequence that
+reuses the existing `INTERRUPTED`/exact-RESUME lifecycle. `discover` executes
+authorized discovery, leaves every completed query durable, freezes a non-empty
+eligible cohort by transitioning the run to `INTERRUPTED`, releases the writer
+lease, and performs no website fetch or publication. `inspect` opens the
+registry read-only and emits the candidate identities plus exact cohort and
+verification-configuration digests. `continue` requires the same Search
+configuration, a genuine exact RESUME provider authorization, and an unexpired
+exact website-verification authorization before it can fetch any candidate;
+completed discovery queries are skipped. An empty eligible cohort completes
+and publishes immediately because there is nothing to fetch or promote.
 
-Unresolved issue and exact resume point: independently review the WV-02.2 diff,
-then rerun only
-`.venv/bin/python -m unittest tests.test_website_verification_coordinator` once
-to validate the corrected promotion, branch, and transactional-budget cases.
-If it passes, update this checkpoint to completed and await separate operator
-approval. Do not run the full suite or start WV-03.
+The single consolidated focused command passed 78 tests in 11.217 seconds:
+
+```bash
+.venv/bin/python -m unittest tests.test_website_verification \
+  tests.test_website_verification_persistence \
+  tests.test_website_verification_coordinator tests.test_search_release \
+  tests.test_search_resume_recovery tests.test_search_run_lifecycle \
+  tests.test_search_exports tests.test_gs02_imp00_compatibility \
+  tests.test_company_registry_schema
+```
+
+The exact WSL operator sequence is below. Values and both Search authorization
+documents must retain identical discovery configuration; authorization files
+must be genuinely approved and unexpired. The inspection output supplies the
+exact fields for the separate website-verification authorization document.
+
+```bash
+cd /home/wsl/GitHub/GMapsScraper
+
+.venv/bin/python search_release.py discover \
+  --query-file /ABS/search_company_queries.txt --max-new 20 \
+  --max-pages-per-query 10 --max-runtime-seconds 300 \
+  --query-delay-seconds 3 --result-timeout-seconds 15 \
+  --run-id SEARCH_RUN_ID --provider-authorization /ABS/search-start.json \
+  --registry-path /ABS/company_registry-v11.db \
+  --backup-directory /ABS/backups --export-directory /ABS/search-exports \
+  --chrome-binary /usr/bin/google-chrome \
+  --chromedriver /home/wsl/.cache/selenium/chromedriver/linux64/151.0.7922.138/chromedriver
+
+.venv/bin/python search_release.py inspect \
+  --registry-path /ABS/company_registry-v11.db --run-id SEARCH_RUN_ID \
+  --website-verification-run-id WV_RUN_ID \
+  --website-verification-max-candidates 20 \
+  --website-verification-target-country Tunisia \
+  > /ABS/website-verification-scope.json
+
+.venv/bin/python search_release.py continue \
+  --query-file /ABS/search_company_queries.txt --max-new 20 \
+  --max-pages-per-query 10 --max-runtime-seconds 300 \
+  --query-delay-seconds 3 --result-timeout-seconds 15 \
+  --run-id SEARCH_RUN_ID --provider-authorization /ABS/search-resume.json \
+  --registry-path /ABS/company_registry-v11.db \
+  --backup-directory /ABS/backups --export-directory /ABS/search-exports \
+  --chrome-binary /usr/bin/google-chrome \
+  --chromedriver /home/wsl/.cache/selenium/chromedriver/linux64/151.0.7922.138/chromedriver \
+  --website-verification-run-id WV_RUN_ID \
+  --website-verification-authorization /ABS/website-verification.json \
+  --website-verification-max-candidates 20 \
+  --website-verification-target-country Tunisia
+```
+
+No live request, browser launch, production registry operation, migration,
+dependency change, commit, or push occurred. Production acceptance remains
+pending a separately approved live canary with genuine authorizations.
+
+WV-03 Final Offline Acceptance completed on 2026-12-24 with **OFFLINE GO**.
+Independent review confirmed that WV-FIX binds mandatory exact website
+verification to the immutable `website-verification-required-v1` execution
+policy for fresh schema-v11 authoritative runs, while migrated historical
+schema-v9/v10 runs retain their original policy and recovery behavior.
+
+The single full offline regression passed 1,070 tests with zero failures and
+zero errors. Unittest reported 380.935 seconds; the external elapsed-time
+measurement was 376.63 seconds. Acceptance coverage passed for unchanged Maps
+behavior; schema-v8 through schema-v10 compatibility; historical Search
+recovery after migration; mandatory verified schema-v11 execution; fail-closed
+authorization and bounded verification; company/branch identity;
+cross-source deduplication; transactional budgets; manifest-last publication;
+and truthful interruption/recovery. `git diff --check` also passed.
+
+No live request, browser launch, production migration or data mutation,
+dependency change, commit, or push occurred. **PRODUCTION GO is not granted**:
+Google Search remains **NO-GO** for independent production acceptance until a
+separately approved live canary succeeds. The exact next operational step is
+to obtain explicit canary approval and then execute the guarded Search release
+with the approved disposable or verified production-compatible registry,
+exact authorization, bounded configuration, verified backups, and isolated
+publication destination.
 
 There is **no active implementation, audit, migration, or live operation**.
 GS-02 Google Search Remediation Architecture Design and GS02-IMP-00 completed
@@ -91,10 +161,10 @@ v9, and v10 compatibility remains available. The focused WV/schema/contact/Maps
 set passed 50 tests. No production migration or mutation, browser launch, live
 request, dependency change, commit, or push occurred.
 
-No further WV implementation task is approved. Coordinator, browser,
-resolver/publication integration, release gates, and live acceptance remain
-separate work. Do not change source/tests/schema, launch a browser, make live
-requests, mutate production, or begin hybrid work without a new explicit task.
+That WV-02.1B checkpoint was superseded by WV-02.2, WV-FIX, and the completed
+WV-03 acceptance above. No further WV implementation or live acceptance task
+is currently approved. Do not launch a browser, make live requests, or mutate
+production without a new explicit task.
 
 ## Current evidence
 

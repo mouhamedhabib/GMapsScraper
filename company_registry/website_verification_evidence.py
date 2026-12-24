@@ -28,11 +28,13 @@ TERMINAL_VERIFICATION_STATUSES = frozenset({
 def _normalized_candidates(
     source_discovery_run_id: str,
     candidates: Iterable[tuple[int, str]],
+    *,
+    allow_empty: bool = False,
 ) -> tuple[tuple[int, str], ...]:
     if not source_discovery_run_id.strip():
         raise ValueError("source discovery run ID must be non-empty")
     normalized = tuple(sorted(set(candidates)))
-    if not normalized:
+    if not normalized and not allow_empty:
         raise ValueError("website verification cohort must not be empty")
     if any(
         not isinstance(index, int) or index < 0
@@ -48,7 +50,9 @@ def website_verification_input_cohort_digest(
     candidates: Iterable[tuple[int, str]],
 ) -> str:
     """Return the order-independent identity of explicitly selected results."""
-    normalized = _normalized_candidates(source_discovery_run_id, candidates)
+    normalized = _normalized_candidates(
+        source_discovery_run_id, candidates, allow_empty=True,
+    )
     return payload_hash({
         "source_discovery_run_id": source_discovery_run_id,
         "candidates": [

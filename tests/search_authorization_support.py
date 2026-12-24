@@ -31,6 +31,7 @@ def write_search_authorization(
     windowed: bool = False,
     incremental: bool = False,
     rebuild: bool = False,
+    website_verification_policy: str | None = None,
 ) -> Path:
     configuration = build_search_run_configuration(
         query_file,
@@ -44,6 +45,7 @@ def write_search_authorization(
         windowed=windowed,
         incremental=incremental,
         rebuild=rebuild,
+        website_verification_policy=website_verification_policy,
     )
     now = datetime.now(timezone.utc)
     document = {

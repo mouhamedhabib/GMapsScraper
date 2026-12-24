@@ -32,7 +32,7 @@ class SearchProviderAuthorizationTests(TestCase):
         self.database = self.root / "registry.db"
         self.query_file = self.root / "queries.txt"
         self.query_file.write_text("software Tunis\n", encoding="utf-8")
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
         self.configuration = build_search_run_configuration(
             self.query_file,
             discovery_mode="authoritative-canary",

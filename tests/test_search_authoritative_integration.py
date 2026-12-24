@@ -72,7 +72,7 @@ class SearchAuthoritativeIntegrationTests(TestCase):
         self.query = self.root / "queries.txt"
         self.query.write_text("software Tunis\nsoftware Sousse\n", encoding="utf-8")
         self.legacy_output = self.root / "protected-legacy.csv"
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
 
     def scalar(self, sql, parameters=()):
         connection = open_registry(self.database)

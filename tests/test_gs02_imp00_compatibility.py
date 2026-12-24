@@ -100,7 +100,7 @@ class MapsCompatibilityLocks(TestCase):
     def test_maps_publication_contract_keeps_all_three_verified_artifacts(self):
         database = self.root / "registry.db"
         exports = self.root / "maps-exports"
-        initialize_registry(database)
+        initialize_registry(database, schema_version=10)
         session = AuthoritativeMapsSession(
             database,
             exports,
@@ -143,7 +143,7 @@ class SearchP0DefectReproductions(TestCase):
         self.exports = self.root / "search-exports"
         self.query_file = self.root / "search-queries.txt"
         self.query_file.write_text("software companies Tunis\n", encoding="utf-8")
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
 
     def status(self, run_id: str) -> str:
         connection = sqlite3.connect(self.database)

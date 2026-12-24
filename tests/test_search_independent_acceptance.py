@@ -46,7 +46,7 @@ class SearchIndependentAcceptanceTests(TestCase):
         root = Path(temporary.name)
         database = root / "registry.db"
         search_exports = root / "search-exports"
-        initialize_registry(database)
+        initialize_registry(database, schema_version=10)
 
         query_file = root / "queries.txt"
         query_file.write_text("software Tunis\n", encoding="utf-8")

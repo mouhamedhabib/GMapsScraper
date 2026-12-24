@@ -51,7 +51,7 @@ class TerminalExportRecoveryTests(TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.database = self.root / "registry.db"
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
 
     def session(self, run_id, *, limit=1, exports=None):
         return AuthoritativeMapsSession(

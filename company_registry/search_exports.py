@@ -15,6 +15,7 @@ from company_registry.schema import SCHEMA_VERSION
 from company_registry.service import get_run_budget_snapshot
 from company_registry.storage import open_registry_readonly
 from utils.search_query_outcomes import derive_search_run_outcome
+from utils.search_run_config import WEBSITE_VERIFICATION_POLICY_REQUIRED
 
 
 SEARCH_DATASET_FORMAT = "search-discovery-v1"
@@ -129,6 +130,20 @@ def _snapshot(database: Path, run_id: str, intended_status: str) -> dict:
             )
         if metadata["configuration_hash"] != run["run_config_hash"]:
             raise SearchPublicationError("Search metadata configuration mismatch")
+        try:
+            persisted_configuration = json.loads(metadata["configuration_json"])
+        except (TypeError, json.JSONDecodeError) as error:
+            raise SearchPublicationError(
+                "Search metadata configuration is not valid JSON"
+            ) from error
+        verification_required = (
+            persisted_configuration.get("website_verification_policy")
+            == WEBSITE_VERIFICATION_POLICY_REQUIRED
+        )
+        if verification_required and schema_version < 11:
+            raise SearchPublicationError(
+                "website-verification execution policy requires schema v11"
+            )
 
         query_rows = connection.execute(
             """SELECT query_index, query_text, query_status, attempt_count,
@@ -248,7 +263,7 @@ def _snapshot(database: Path, run_id: str, intended_status: str) -> dict:
                     WHERE run_id=? AND decision IN ('ACCEPT', 'REVIEW')""",
                 (run_id,),
             ).fetchone()[0])
-            if (
+            if verification_required and (
                 (eligible_verification_count and (
                     len(verification_runs) != 1
                     or verification_runs[0]["status"] != "SUCCESS"
@@ -256,7 +271,7 @@ def _snapshot(database: Path, run_id: str, intended_status: str) -> dict:
                 or (not eligible_verification_count and verification_runs)
             ):
                 raise SearchPublicationError(
-                    "schema-v11 Search publication requires one successful website verification run"
+                    "Search execution policy requires one successful website verification run"
                 )
     finally:
         connection.close()

@@ -352,13 +352,24 @@ def _validate_schema(
         raise RuntimeError("Company registry contains foreign-key violations")
 
 
-def migrate_schema(connection: sqlite3.Connection) -> None:
+def migrate_schema(
+    connection: sqlite3.Connection, *, target_version: int = SCHEMA_VERSION,
+) -> None:
     """Explicitly apply pending migrations on a caller-selected database."""
+    if target_version < 1 or target_version > SCHEMA_VERSION:
+        raise ValueError(
+            f"target_version must be between 1 and {SCHEMA_VERSION}"
+        )
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if version > SCHEMA_VERSION:
         raise RuntimeError(
             f"Database schema version {version} is newer than supported "
             f"version {SCHEMA_VERSION}"
+        )
+    if version > target_version:
+        raise RuntimeError(
+            f"Database schema version {version} is newer than requested "
+            f"target version {target_version}"
         )
 
     user_tables = connection.execute(
@@ -372,6 +383,8 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
         )
 
     for migration_version, script in MIGRATIONS:
+        if migration_version > target_version:
+            break
         if version >= migration_version:
             continue
         foreign_keys_disabled = migration_version == 6
@@ -402,7 +415,7 @@ def migrate_schema(connection: sqlite3.Connection) -> None:
                     )
         version = migration_version
 
-    _validate_schema(connection)
+    _validate_schema(connection, schema_version=target_version)
 
 
 def _connect_existing(path: str | Path) -> sqlite3.Connection:
@@ -528,8 +541,15 @@ def open_registry_readonly(
 connect_registry = open_registry
 
 
-def initialize_registry(path: str | Path = DEFAULT_DATABASE) -> Path:
+def initialize_registry(
+    path: str | Path = DEFAULT_DATABASE, *, schema_version: int = SCHEMA_VERSION,
+) -> Path:
     """Explicitly create a new current-version registry, or validate an existing one."""
+    if schema_version not in WRITABLE_COMPATIBLE_SCHEMA_VERSIONS:
+        raise ValueError(
+            "schema_version must be one of "
+            f"{sorted(WRITABLE_COMPATIBLE_SCHEMA_VERSIONS)}"
+        )
     database_path = Path(path)
     if database_path.exists():
         connection = _connect_existing(database_path)
@@ -539,9 +559,9 @@ def initialize_registry(path: str | Path = DEFAULT_DATABASE) -> Path:
                 "SELECT count(*) FROM sqlite_master WHERE type='table'"
             ).fetchone()[0]
             if version == 0 and tables == 0:
-                migrate_schema(connection)
+                migrate_schema(connection, target_version=schema_version)
             else:
-                if version != SCHEMA_VERSION:
+                if version != schema_version:
                     raise RuntimeError(
                         f"Unsupported company registry schema version {version}; "
                         f"initialization will not migrate an existing database. "
@@ -557,7 +577,7 @@ def initialize_registry(path: str | Path = DEFAULT_DATABASE) -> Path:
     try:
         connection.execute("PRAGMA busy_timeout = 5000")
         _enable_foreign_keys(connection)
-        migrate_schema(connection)
+        migrate_schema(connection, target_version=schema_version)
     except BaseException:
         connection.close()
         database_path.unlink(missing_ok=True)

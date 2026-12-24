@@ -63,7 +63,7 @@ class SearchResumeRecoveryTests(TestCase):
         self.exports = self.root / "exports"
         self.query_file = self.root / "queries.txt"
         self.query_file.write_text("\n".join(QUERIES) + "\n", encoding="utf-8")
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
 
     def session(self, run_id: str, **options) -> AuthoritativeSearchSession:
         return AuthoritativeSearchSession(

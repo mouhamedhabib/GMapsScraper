@@ -23,6 +23,7 @@ Previous / next:
 
 from argparse import ArgumentParser
 from csv import DictReader, DictWriter
+import json
 from os import replace
 from pathlib import Path
 from re import IGNORECASE, compile
@@ -51,6 +52,7 @@ from company_registry.shadow import DEFAULT_REPORT_DIRECTORY, DEFAULT_SHADOW_DAT
 from utils.search_run_config import (
     DEFAULT_COMPANY_SEARCH_QUERY_FILE,
     CompanySearchQueryPlan,
+    WEBSITE_VERIFICATION_POLICY_REQUIRED,
     build_search_run_configuration,
     load_company_search_query_plan,
 )
@@ -1211,6 +1213,7 @@ def run_search_discovery(
     website_verification_fetcher=None,
     website_verification_target_country="Tunisia",
     website_verification_target_city="",
+    pause_before_website_verification=False,
     authoritative_export_directory=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
     shadow_database=DEFAULT_SHADOW_DATABASE,
     shadow_report_directory=DEFAULT_REPORT_DIRECTORY,
@@ -1230,6 +1233,88 @@ def run_search_discovery(
         )
 
     query_file = discovery_options.get("query_file", DEFAULT_QUERY_FILE)
+    load_company_search_query_plan(query_file)
+    if mode.is_authoritative and not (registry_resume_run_id or registry_run_id):
+        raise ValueError(
+            "authorized Search requires an explicit --registry-run-id or "
+            "--registry-resume-run-id"
+        )
+
+    schema_version = None
+    website_verification_policy = None
+    expected_classifier_version = DISCOVERY_CLASSIFIER_VERSION
+    if mode.is_authoritative:
+        try:
+            connection = open_registry_readonly(registry_database)
+            try:
+                schema_version = int(connection.execute(
+                    "PRAGMA user_version"
+                ).fetchone()[0])
+                if registry_resume_run_id:
+                    metadata = connection.execute(
+                        "SELECT classifier_version, configuration_json "
+                        "FROM discovery_run_metadata WHERE run_id=?",
+                        (registry_resume_run_id,),
+                    ).fetchone()
+                    if metadata is None:
+                        raise ValueError(
+                            "resumed Search run has no persisted classifier identity"
+                        )
+                    expected_classifier_version = metadata["classifier_version"]
+                    persisted_configuration = json.loads(
+                        metadata["configuration_json"]
+                    )
+                    website_verification_policy = persisted_configuration.get(
+                        "website_verification_policy"
+                    )
+                elif schema_version >= 11:
+                    website_verification_policy = WEBSITE_VERIFICATION_POLICY_REQUIRED
+            finally:
+                connection.close()
+        except (OSError, RuntimeError) as error:
+            raise RegistryUnavailableError(
+                "Authoritative Search registry preflight failed closed: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+        if (
+            pause_before_website_verification
+            and website_verification_policy != WEBSITE_VERIFICATION_POLICY_REQUIRED
+        ):
+            raise ValueError(
+                "website verification discovery pause requires a fresh schema-v11 run"
+            )
+        if website_verification_policy == WEBSITE_VERIFICATION_POLICY_REQUIRED:
+            if pause_before_website_verification:
+                if registry_resume_run_id:
+                    raise ValueError(
+                        "website verification discovery pause is only valid for a fresh run"
+                    )
+                if any((
+                    website_verification_run_id,
+                    website_verification_authorization_document,
+                    website_verification_max_candidates,
+                )):
+                    raise ValueError(
+                        "website verification discovery pause must not include authorization scope"
+                    )
+            else:
+                if not all((
+                    website_verification_run_id,
+                    website_verification_authorization_document,
+                    website_verification_max_candidates,
+                )):
+                    raise RuntimeError(
+                        "website-verification policy requires exact verification scope"
+                    )
+                if (
+                    isinstance(website_verification_max_candidates, bool)
+                    or not isinstance(website_verification_max_candidates, int)
+                    or website_verification_max_candidates < 1
+                ):
+                    raise ValueError(
+                        "website verification maximum candidates must be >= 1"
+                    )
+
     configuration = build_search_run_configuration(
         query_file,
         discovery_mode=mode,
@@ -1242,6 +1327,7 @@ def run_search_discovery(
         windowed=discovery_options.get("windowed", False),
         incremental=discovery_options.get("incremental", False),
         rebuild=discovery_options.get("rebuild", False),
+        website_verification_policy=website_verification_policy,
     )
     discovery_options["query_plan"] = configuration.query_plan
 
@@ -1254,22 +1340,6 @@ def run_search_discovery(
                 "authorized Search requires an explicit --registry-run-id or "
                 "--registry-resume-run-id"
             )
-        expected_classifier_version = DISCOVERY_CLASSIFIER_VERSION
-        if registry_resume_run_id:
-            connection = open_registry_readonly(registry_database)
-            try:
-                metadata = connection.execute(
-                    "SELECT classifier_version FROM discovery_run_metadata "
-                    "WHERE run_id=?",
-                    (registry_resume_run_id,),
-                ).fetchone()
-            finally:
-                connection.close()
-            if metadata is None:
-                raise ValueError(
-                    "resumed Search run has no persisted classifier identity"
-                )
-            expected_classifier_version = metadata["classifier_version"]
         authorization = validate_provider_authorization_document(
             provider_authorization_document,
             configuration=configuration,
@@ -1302,22 +1372,11 @@ def run_search_discovery(
         if session is not None:
             session.start_heartbeat()
         if session is not None:
-            connection = open_registry_readonly(registry_database)
-            try:
-                schema_version = connection.execute(
-                    "PRAGMA user_version"
-                ).fetchone()[0]
-            finally:
-                connection.close()
-            if schema_version >= 11 and not all((
-                website_verification_run_id,
-                website_verification_authorization_document,
-                website_verification_max_candidates,
-            )):
-                raise RuntimeError(
-                    "schema-v11 authoritative Search requires exact website verification"
-                )
-            discovery_options["defer_resolution_for_verification"] = schema_version >= 11
+            verification_required = (
+                website_verification_policy
+                == WEBSITE_VERIFICATION_POLICY_REQUIRED
+            )
+            discovery_options["defer_resolution_for_verification"] = verification_required
         discovery_result = discover_companies(
             shadow_observer=shadow,
             authoritative_session=session,
@@ -1330,19 +1389,47 @@ def run_search_discovery(
             discoveries = discovery_result.discoveries
             query_results = discovery_result.query_results
             verification_result = None
-            if schema_version >= 11:
+            if verification_required:
                 from company_registry.website_verification_coordinator import (
-                    fetch_website_bounded, verify_search_candidates,
+                    eligible_website_verification_candidate_count,
+                    fetch_website_bounded,
+                    verify_search_candidates,
                 )
-                verification_result = verify_search_candidates(
-                    session,
-                    verification_run_id=website_verification_run_id,
-                    authorization_document=website_verification_authorization_document,
-                    maximum_candidates=website_verification_max_candidates,
-                    fetcher=website_verification_fetcher or fetch_website_bounded,
-                    target_country=website_verification_target_country,
-                    target_city=website_verification_target_city,
+                candidate_count = eligible_website_verification_candidate_count(
+                    session.database, session.run_id,
                 )
+                if pause_before_website_verification and candidate_count:
+                    run_outcome = session.derive_run_outcome()
+                    if not run_outcome.is_successful:
+                        raise SearchDiscoveryIncompleteError(
+                            discovery_result, run_outcome,
+                        )
+                    session.fail("INTERRUPTED")
+                    return {
+                        "discoveries": discoveries,
+                        "authoritative_export": None,
+                        "run_configuration": configuration.canonical_payload,
+                        "run_configuration_hash": configuration.configuration_sha256,
+                        "query_results": query_results,
+                        "run_outcome": None,
+                        "website_verification": None,
+                        "awaiting_website_verification": True,
+                        "website_verification_candidate_count": candidate_count,
+                    }
+                if candidate_count:
+                    verification_result = verify_search_candidates(
+                        session,
+                        verification_run_id=website_verification_run_id,
+                        authorization_document=website_verification_authorization_document,
+                        maximum_candidates=website_verification_max_candidates,
+                        fetcher=website_verification_fetcher or fetch_website_bounded,
+                        target_country=website_verification_target_country,
+                        target_city=website_verification_target_city,
+                    )
+                else:
+                    verification_result = {
+                        "accepted": 0, "review": 0, "rejected": 0,
+                    }
             run_outcome = session.derive_run_outcome()
             export = session.finalize_outcome(run_outcome)
             if not run_outcome.is_successful:
@@ -1459,6 +1546,11 @@ def parse_arguments():
     parser.add_argument("--website-verification-target-country", default="Tunisia")
     parser.add_argument("--website-verification-target-city", default="")
     parser.add_argument(
+        "--pause-before-website-verification", action="store_true",
+        help=("Finish and freeze discovery, release the writer lease, and pause "
+              "before any website fetch"),
+    )
+    parser.add_argument(
         "--authoritative-export-dir", type=Path,
         default=DEFAULT_AUTHORITATIVE_SEARCH_EXPORT_DIRECTORY,
         help="Isolated directory for SQLite-derived authoritative exports",
@@ -1529,11 +1621,24 @@ def main():
             provider_authorization_document=getattr(
                 arguments, "provider_authorization", None,
             ),
-            website_verification_run_id=arguments.website_verification_run_id,
-            website_verification_authorization_document=arguments.website_verification_authorization,
-            website_verification_max_candidates=arguments.website_verification_max_candidates,
-            website_verification_target_country=arguments.website_verification_target_country,
-            website_verification_target_city=arguments.website_verification_target_city,
+            website_verification_run_id=getattr(
+                arguments, "website_verification_run_id", None,
+            ),
+            website_verification_authorization_document=getattr(
+                arguments, "website_verification_authorization", None,
+            ),
+            website_verification_max_candidates=getattr(
+                arguments, "website_verification_max_candidates", None,
+            ),
+            website_verification_target_country=getattr(
+                arguments, "website_verification_target_country", "Tunisia",
+            ),
+            website_verification_target_city=getattr(
+                arguments, "website_verification_target_city", "",
+            ),
+            pause_before_website_verification=getattr(
+                arguments, "pause_before_website_verification", False,
+            ),
             authoritative_export_directory=arguments.authoritative_export_dir,
             shadow_database=arguments.shadow_database,
             shadow_report_directory=arguments.shadow_report_dir,

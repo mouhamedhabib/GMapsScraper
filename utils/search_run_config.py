@@ -14,6 +14,7 @@ from company_registry.normalization import payload_hash
 DEFAULT_COMPANY_SEARCH_QUERY_FILE = Path("./search_company_queries.txt")
 SEARCH_RUN_CONFIGURATION_VERSION = "company-search-run-v1"
 DEFAULT_SEARCH_MAX_RUNTIME_SECONDS = 300
+WEBSITE_VERIFICATION_POLICY_REQUIRED = "website-verification-required-v1"
 
 
 class SearchQueryFileError(ValueError):
@@ -103,6 +104,7 @@ class SearchRunConfiguration:
     max_new_per_query: int | None = None
     maximum_pages_per_query: int | None = None
     maximum_runtime_seconds: int = DEFAULT_SEARCH_MAX_RUNTIME_SECONDS
+    website_verification_policy: str | None = None
 
     def __post_init__(self) -> None:
         mode = parse_discovery_mode(self.discovery_mode)
@@ -141,10 +143,14 @@ class SearchRunConfiguration:
             or self.maximum_runtime_seconds < 1
         ):
             raise ValueError("maximum_runtime_seconds must be a positive integer")
+        if self.website_verification_policy not in {
+            None, WEBSITE_VERIFICATION_POLICY_REQUIRED,
+        }:
+            raise ValueError("unsupported website verification policy")
 
     @property
     def canonical_payload(self) -> dict[str, object]:
-        return {
+        payload = {
             "configuration_version": SEARCH_RUN_CONFIGURATION_VERSION,
             "source_system": "GOOGLE_SEARCH",
             "queries": list(self.query_plan.queries),
@@ -162,6 +168,9 @@ class SearchRunConfiguration:
             "incremental": bool(self.incremental),
             "rebuild": bool(self.rebuild),
         }
+        if self.website_verification_policy is not None:
+            payload["website_verification_policy"] = self.website_verification_policy
+        return payload
 
     @property
     def configuration_sha256(self) -> str:
@@ -181,6 +190,7 @@ def build_search_run_configuration(
     max_new_per_query: int | None = None,
     maximum_pages_per_query: int | None = None,
     maximum_runtime_seconds: int = DEFAULT_SEARCH_MAX_RUNTIME_SECONDS,
+    website_verification_policy: str | None = None,
 ) -> SearchRunConfiguration:
     """Parse and bind the exact current company Search run inputs."""
     return SearchRunConfiguration(
@@ -190,6 +200,7 @@ def build_search_run_configuration(
         max_new_per_query=max_new_per_query,
         maximum_pages_per_query=maximum_pages_per_query,
         maximum_runtime_seconds=maximum_runtime_seconds,
+        website_verification_policy=website_verification_policy,
         query_delay_seconds=query_delay_seconds,
         result_timeout_seconds=result_timeout_seconds,
         windowed=windowed,

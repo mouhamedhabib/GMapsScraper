@@ -5,6 +5,7 @@ from __future__ import annotations
 from csv import DictReader
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
@@ -29,7 +30,7 @@ from company_registry.search_exports import (
     verify_search_dataset,
     verify_search_run_publication,
 )
-from company_registry.storage import initialize_registry, open_registry
+from company_registry.storage import initialize_registry, migrate_schema, open_registry
 from company_registry.unified_export import export_unified_leads
 from tests.search_authorization_support import write_search_authorization
 from utils.google_search_discovery import search_result_identity
@@ -49,7 +50,7 @@ class SearchPublicationTests(TestCase):
         self.root = Path(self.temporary.name)
         self.database = self.root / "registry.db"
         self.exports = self.root / "exports"
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
 
     def session(self, run_id: str, queries=("software Tunis",), *, limit=3):
         query_file = self.root / f"{run_id}-queries.txt"
@@ -272,6 +273,29 @@ class SearchPublicationTests(TestCase):
                 self.assertTrue(verify_search_run_publication(
                     self.database, run_id, self.exports,
                 ))
+
+    def test_migrated_historical_finalizing_run_recovers_without_new_policy(self):
+        session = self.classified_run("migrated-historical")
+
+        def fail(point):
+            if point == "before_manifest_publish":
+                raise RuntimeError("historical crash")
+
+        with self.assertRaisesRegex(RuntimeError, "historical crash"):
+            session.complete(failure_injector=fail)
+        connection = sqlite3.connect(self.database)
+        connection.row_factory = sqlite3.Row
+        try:
+            migrate_schema(connection)
+        finally:
+            connection.close()
+
+        recovered = recover_finalizing_search_run(
+            self.database, self.exports, "migrated-historical",
+        )
+
+        self.assertEqual(recovered["status"], "SUCCESS")
+        self.assertEqual(self.status("migrated-historical"), "SUCCESS")
 
     def test_finalizing_recovery_derives_partial_and_protects_active_writer(self):
         session = self.session("partial", ("first", "second"))

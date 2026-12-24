@@ -219,7 +219,7 @@ class SearchBrowserTests(TestCase):
         database = self.root / "registry.db"
         queries = self.root / "queries.txt"
         queries.write_text("software Tunis\n", encoding="utf-8")
-        initialize_registry(database)
+        initialize_registry(database, schema_version=10)
         authorization = write_search_authorization(
             self.root,
             query_file=queries,

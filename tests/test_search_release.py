@@ -30,7 +30,7 @@ class SearchReleaseTests(TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.registry = self.root / "registry.db"
-        initialize_registry(self.registry)
+        initialize_registry(self.registry, schema_version=10)
         self.query_file = self.root / "search-queries.txt"
         self.query_file.write_text("software Tunis\n", encoding="utf-8")
         preflight = patch(
@@ -94,6 +94,36 @@ class SearchReleaseTests(TestCase):
         self.assertEqual(command[command.index("--max-pages-per-query") + 1], "1")
         self.assertEqual(command[command.index("--max-runtime-seconds") + 1], "900")
         self.assertNotIn("maps.py", command)
+
+    def test_staged_discovery_command_pauses_without_verification_document(self):
+        staged_registry = self.root / "staged-v11.db"
+        initialize_registry(staged_registry, schema_version=11)
+        args = self.args(run_id="staged-release", command="discover")
+        args.registry_path = str(staged_registry)
+        args.provider_authorization = str(write_search_authorization(
+            self.root,
+            query_file=self.query_file,
+            run_id=args.run_id,
+            event_type="START",
+            discovery_mode="authoritative",
+            limit=3,
+            max_pages_per_query=10,
+            delay=0,
+            website_verification_policy="website-verification-required-v1",
+        ))
+        args.website_verification_run_id = None
+        args.website_verification_authorization = None
+        args.website_verification_max_candidates = None
+        runner = Mock(return_value=CompletedProcess([], 9))
+        with patch(
+            "search_release.create_verified_backup",
+            return_value={"path": self.root / "pre.db"},
+        ), self.assertRaisesRegex(SearchReleaseError, "exit code 9"):
+            execute_search_release(args, runner=runner)
+        runner.assert_called_once()
+        command = runner.call_args.args[0]
+        self.assertIn("--pause-before-website-verification", command)
+        self.assertNotIn("--website-verification-authorization", command)
 
     def test_invalid_authorization_fails_before_backup_or_runner(self):
         args = self.args()

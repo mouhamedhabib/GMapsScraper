@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from company_registry.normalization import payload_hash
 from company_registry.search_authoritative import AuthoritativeSearchSession, search_observation
-from company_registry.storage import open_registry
+from company_registry.storage import open_registry, open_registry_readonly
 from company_registry.website_verification_evidence import (
     complete_website_verification_run,
     record_website_verification_observation,
@@ -17,6 +17,8 @@ from company_registry.website_verification_evidence import (
     website_verification_input_cohort_digest,
 )
 from utils.website_verification import (
+    WEBSITE_EVIDENCE_VERSION,
+    WEBSITE_VERIFICATION_CLASSIFIER_VERSION,
     WebsiteVerificationDecision,
     classify_website_verification,
     extract_website_evidence,
@@ -24,6 +26,7 @@ from utils.website_verification import (
 from utils.website_verification_authorization import (
     validate_website_verification_authorization_document,
 )
+from utils.search_run_config import WEBSITE_VERIFICATION_POLICY_REQUIRED
 
 
 WebsiteFetcher = Callable[[str], Mapping[str, object]]
@@ -104,6 +107,97 @@ def _eligible_candidates(database: Path, run_id: str) -> tuple[dict, ...]:
         return tuple(result)
     finally:
         connection.close()
+
+
+def eligible_website_verification_candidate_count(
+    database: str | Path, source_discovery_run_id: str,
+) -> int:
+    """Count the durable post-discovery cohort without fetching any website."""
+    return len(_eligible_candidates(Path(database), source_discovery_run_id))
+
+
+def inspect_website_verification_cohort(
+    database: str | Path,
+    source_discovery_run_id: str,
+    *,
+    verification_run_id: str,
+    maximum_candidates: int,
+    target_country: str = "Tunisia",
+    target_city: str = "",
+) -> dict[str, object]:
+    """Read the exact frozen staged cohort and authorization scope."""
+    if not verification_run_id.strip():
+        raise ValueError("website verification run ID must be non-empty")
+    if (
+        isinstance(maximum_candidates, bool)
+        or not isinstance(maximum_candidates, int)
+        or maximum_candidates < 1
+    ):
+        raise ValueError("website verification maximum candidates must be >= 1")
+    database = Path(database)
+    connection = open_registry_readonly(database)
+    try:
+        if connection.execute("PRAGMA user_version").fetchone()[0] < 11:
+            raise RuntimeError("website verification inspection requires schema v11")
+        run = connection.execute(
+            "SELECT status, lease_owner, lease_expires_at FROM discovery_runs WHERE run_id=?",
+            (source_discovery_run_id,),
+        ).fetchone()
+        if run is None:
+            raise RuntimeError("website verification source discovery run is missing")
+        if run["status"] != "INTERRUPTED":
+            raise RuntimeError(
+                "website verification cohort inspection requires an INTERRUPTED staged run"
+            )
+        if run["lease_owner"] is not None or run["lease_expires_at"] is not None:
+            raise RuntimeError("website verification staged run retains writer ownership")
+        metadata = connection.execute(
+            "SELECT configuration_json FROM discovery_run_metadata WHERE run_id=?",
+            (source_discovery_run_id,),
+        ).fetchone()
+        if metadata is None:
+            raise RuntimeError("website verification staged run has no Search metadata")
+        configuration = json.loads(metadata["configuration_json"])
+        if configuration.get("website_verification_policy") != WEBSITE_VERIFICATION_POLICY_REQUIRED:
+            raise RuntimeError("source run does not require website verification")
+        invalid_query = connection.execute(
+            """SELECT query_index, query_status FROM discovery_run_queries
+                WHERE run_id=? AND query_status NOT IN ('COMPLETED','NO_RESULTS')
+                ORDER BY query_index LIMIT 1""",
+            (source_discovery_run_id,),
+        ).fetchone()
+        if invalid_query is not None:
+            raise RuntimeError(
+                "website verification cohort is not frozen after complete discovery"
+            )
+    finally:
+        connection.close()
+
+    candidates = _eligible_candidates(database, source_discovery_run_id)
+    if len(candidates) > maximum_candidates:
+        raise RuntimeError("eligible website verification cohort exceeds bounded limit")
+    cohort = tuple(
+        (item["query_index"], item["result_key"]) for item in candidates
+    )
+    verification_configuration = {
+        "target_country": str(target_country).strip(),
+        "target_city": str(target_city).strip(),
+        "maximum_candidates": maximum_candidates,
+    }
+    return {
+        "verification_run_id": verification_run_id,
+        "source_discovery_run_id": source_discovery_run_id,
+        "configuration": verification_configuration,
+        "configuration_sha256": payload_hash(verification_configuration),
+        "input_cohort_sha256": website_verification_input_cohort_digest(
+            source_discovery_run_id, cohort,
+        ),
+        "maximum_candidates": maximum_candidates,
+        "evidence_version": WEBSITE_EVIDENCE_VERSION,
+        "classifier_version": WEBSITE_VERIFICATION_CLASSIFIER_VERSION,
+        "candidate_count": len(candidates),
+        "candidates": candidates,
+    }
 
 
 def verify_search_candidates(

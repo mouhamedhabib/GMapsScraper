@@ -52,7 +52,7 @@ class SearchTransactionalBudgetTests(TestCase):
         self.root = Path(self.temporary.name)
         self.database = self.root / "registry.db"
         self.exports = self.root / "exports"
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
 
     def session(
         self,

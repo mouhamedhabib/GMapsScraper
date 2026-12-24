@@ -45,7 +45,7 @@ class SearchRunLifecycleTests(TestCase):
         self.exports = self.root / "exports"
         self.queries = self.root / "queries.txt"
         self.queries.write_text("software Tunis\nsoftware Sousse\n", encoding="utf-8")
-        initialize_registry(self.database)
+        initialize_registry(self.database, schema_version=10)
 
     def run_search(self, run_id: str, side_effect, *, limit: int = 10):
         with patch(
